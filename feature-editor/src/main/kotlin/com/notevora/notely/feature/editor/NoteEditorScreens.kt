@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +83,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +136,10 @@ fun NoteEditorScreen(
     var showRevisionsDialog by remember { mutableStateOf(false) }
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var linkLabel by remember { mutableStateOf("") }
+    var linkUrl by remember { mutableStateOf("https://") }
+    var showColorMenu by remember { mutableStateOf(false) }
 
     var contentField by remember(state.noteId) {
         mutableStateOf(TextFieldValue(state.content))
@@ -139,6 +147,114 @@ fun NoteEditorScreen(
     LaunchedEffect(state.content) {
         if (contentField.text != state.content) {
             contentField = contentField.copy(text = state.content)
+        }
+    }
+
+    // Ensure pending edits are saved even on system back gesture
+    DisposableEffect(state.noteId) {
+        onDispose {
+            viewModel.saveImmediately(recordRevision = false)
+        }
+    }
+
+    fun applyLinePrefix(prefix: String) {
+        val text = contentField.text
+        val cursor = contentField.selection.start.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', cursor).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+
+        val knownPrefixes = listOf("### ", "## ", "# ", "- ", "> ")
+        val numberedRegex = Regex("^\\d+\\. ")
+        val existingNumMatch = numberedRegex.find(line)
+
+        val (updatedLine, delta) = when {
+            line.startsWith(prefix) -> line.removePrefix(prefix) to -prefix.length
+            prefix == "1. " && existingNumMatch != null -> {
+                line.removeRange(0, existingNumMatch.value.length) to -existingNumMatch.value.length
+            }
+            knownPrefixes.any { line.startsWith(it) } -> {
+                val old = knownPrefixes.first { line.startsWith(it) }
+                (prefix + line.removePrefix(old)) to (prefix.length - old.length)
+            }
+            existingNumMatch != null -> {
+                (prefix + line.removeRange(0, existingNumMatch.value.length)) to (prefix.length - existingNumMatch.value.length)
+            }
+            else -> (prefix + line) to prefix.length
+        }
+
+        val nextText = text.substring(0, lineStart) + updatedLine + text.substring(lineEnd)
+        val nextCursor = (cursor + delta).coerceIn(lineStart, nextText.length)
+        contentField = TextFieldValue(nextText, TextRange(nextCursor))
+        viewModel.onContentChanged(nextText)
+    }
+
+    fun wrapOrInsertInline(markerLeft: String, markerRight: String = markerLeft, placeholder: String, spanType: RichSpanType? = null) {
+        val text = contentField.text
+        val s = contentField.selection.min.coerceIn(0, text.length)
+        val e = contentField.selection.max.coerceIn(s, text.length)
+        if (s < e) {
+            if (spanType != null && (spanType == RichSpanType.UNDERLINE || spanType == RichSpanType.FONT_SIZE)) {
+                viewModel.applyRichSpan(s, e, spanType, if (spanType == RichSpanType.FONT_SIZE) "20" else null)
+            } else {
+                val selected = text.substring(s, e)
+                val nextText = text.substring(0, s) + markerLeft + selected + markerRight + text.substring(e)
+                contentField = TextFieldValue(nextText, TextRange(s + markerLeft.length, e + markerLeft.length))
+                viewModel.onContentChanged(nextText)
+            }
+        } else {
+            val inserted = "$markerLeft$placeholder$markerRight"
+            val nextText = text.substring(0, s) + inserted + text.substring(s)
+            contentField = TextFieldValue(nextText, TextRange(s + markerLeft.length, s + markerLeft.length + placeholder.length))
+            viewModel.onContentChanged(nextText)
+        }
+    }
+
+    fun handleContentValueChange(next: TextFieldValue) {
+        val prevText = contentField.text
+        val newText = next.text
+        // Smart Enter continuation for bullet lists ("- ") and numbered lists ("1. ")
+        if (newText.length == prevText.length + 1 && next.selection.collapsed) {
+            val cursor = next.selection.start
+            if (cursor > 0 && newText[cursor - 1] == '\n') {
+                val prevLineStart = newText.lastIndexOf('\n', (cursor - 2).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+                val prevLine = newText.substring(prevLineStart, cursor - 1)
+                val numMatch = Regex("^(\\d+)\\. (.*)$").matchEntire(prevLine)
+                when {
+                    prevLine == "- " || prevLine == "* " -> {
+                        val cleaned = newText.removeRange(prevLineStart, cursor)
+                        contentField = TextFieldValue(cleaned, TextRange(prevLineStart))
+                        viewModel.onContentChanged(cleaned)
+                        return
+                    }
+                    prevLine.startsWith("- ") || prevLine.startsWith("* ") -> {
+                        val bullet = prevLine.take(2)
+                        val continued = newText.substring(0, cursor) + bullet + newText.substring(cursor)
+                        contentField = TextFieldValue(continued, TextRange(cursor + bullet.length))
+                        viewModel.onContentChanged(continued)
+                        return
+                    }
+                    numMatch != null -> {
+                        val num = numMatch.groupValues[1].toIntOrNull() ?: 1
+                        val body = numMatch.groupValues[2]
+                        if (body.isEmpty()) {
+                            val cleaned = newText.removeRange(prevLineStart, cursor)
+                            contentField = TextFieldValue(cleaned, TextRange(prevLineStart))
+                            viewModel.onContentChanged(cleaned)
+                        } else {
+                            val nextPrefix = "${num + 1}. "
+                            val continued = newText.substring(0, cursor) + nextPrefix + newText.substring(cursor)
+                            contentField = TextFieldValue(continued, TextRange(cursor + nextPrefix.length))
+                            viewModel.onContentChanged(continued)
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        contentField = next
+        if (newText != state.content) {
+            viewModel.onContentChanged(newText)
         }
     }
 
@@ -261,10 +377,56 @@ fun NoteEditorScreen(
             if (showRichToolbar) {
                 RichTextFormattingBar(
                     selection = contentField.selection,
-                    onApplySpan = { type, value ->
-                        viewModel.applyRichSpan(contentField.selection.start, contentField.selection.end, type, value)
+                    onBold = { wrapOrInsertInline("**", "**", "bold") },
+                    onItalic = { wrapOrInsertInline("*", "*", "italic") },
+                    onUnderline = {
+                        if (!contentField.selection.collapsed) {
+                            viewModel.applyRichSpan(contentField.selection.min, contentField.selection.max, RichSpanType.UNDERLINE)
+                        } else {
+                            wrapOrInsertInline("__", "__", "underline")
+                        }
                     },
-                    onInsertSnippet = viewModel::insertMarkdownSnippet,
+                    onStrike = { wrapOrInsertInline("~~", "~~", "strikethrough") },
+                    onHeading = { level -> applyLinePrefix("#".repeat(level) + " ") },
+                    onBulletList = { applyLinePrefix("- ") },
+                    onNumberedList = { applyLinePrefix("1. ") },
+                    onBlockquote = { applyLinePrefix("> ") },
+                    onCode = {
+                        if (contentField.selection.collapsed) {
+                            wrapOrInsertInline("```\n", "\n```", "code")
+                        } else {
+                            wrapOrInsertInline("`", "`", "code")
+                        }
+                    },
+                    onDivider = {
+                        val pos = contentField.selection.start.coerceIn(0, contentField.text.length)
+                        val snippet = "\n---\n"
+                        val nextText = contentField.text.substring(0, pos) + snippet + contentField.text.substring(pos)
+                        contentField = TextFieldValue(nextText, TextRange(pos + snippet.length))
+                        viewModel.onContentChanged(nextText)
+                    },
+                    onFontSize = {
+                        if (!contentField.selection.collapsed) {
+                            viewModel.applyRichSpan(contentField.selection.min, contentField.selection.max, RichSpanType.FONT_SIZE, "20")
+                        } else {
+                            applyLinePrefix("## ")
+                        }
+                    },
+                    onTextColor = { showColorMenu = true },
+                    onHighlight = {
+                        if (!contentField.selection.collapsed) {
+                            viewModel.applyRichSpan(contentField.selection.min, contentField.selection.max, RichSpanType.HIGHLIGHT, "66FFEE58")
+                        } else {
+                            wrapOrInsertInline("==", "==", "highlight")
+                        }
+                    },
+                    onLink = {
+                        val s = contentField.selection.min.coerceIn(0, contentField.text.length)
+                        val e = contentField.selection.max.coerceIn(s, contentField.text.length)
+                        linkLabel = if (s < e) contentField.text.substring(s, e) else ""
+                        linkUrl = "https://"
+                        showLinkDialog = true
+                    },
                     onToggleChecklist = { showChecklistSection = !showChecklistSection },
                     onTogglePreview = { showPreviewMode = !showPreviewMode },
                     isPreview = showPreviewMode,
@@ -281,10 +443,19 @@ fun NoteEditorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (showFindBar) {
+                val matchCount = remember(state.content, findQuery) {
+                    if (findQuery.isBlank()) 0
+                    else Regex(Regex.escape(findQuery), RegexOption.IGNORE_CASE).findAll(state.content).count()
+                }
                 OutlinedTextField(
                     value = findQuery,
                     onValueChange = { findQuery = it },
-                    label = { Text("Find inside note") },
+                    label = {
+                        Text(
+                            if (findQuery.isBlank()) "Find inside note"
+                            else "Find inside note ($matchCount match${if (matchCount == 1) "" else "es"})",
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -392,25 +563,23 @@ fun NoteEditorScreen(
             } else {
                 BasicTextField(
                     value = contentField,
-                    onValueChange = { next ->
-                        contentField = next
-                        if (next.text != state.content) {
-                            viewModel.onContentChanged(next.text)
-                        }
-                    },
+                    onValueChange = ::handleContentValueChange,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    visualTransformation = remember(state.richSpans, findQuery) {
+                        RichTextVisualTransformation(state.richSpans, findQuery)
+                    },
                     decorationBox = { inner ->
                         if (contentField.text.isEmpty()) {
                             Text(
-                                "Start writing in plain text or Markdown… Select text to apply Bold, Italic, Headings, Highlights, Links, and Code formatting.",
+                                "Start writing in plain text or Markdown… Tap the toolbar above the keyboard for H1/H2/H3, Bullets, Numbered Lists, Bold, Italic, Links, and Code.",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         inner()
                     },
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 320.dp),
                 )
             }
 
@@ -536,6 +705,76 @@ fun NoteEditorScreen(
         }
     }
 
+    if (showLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text("Insert Hyperlink") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = linkLabel,
+                        onValueChange = { linkLabel = it },
+                        label = { Text("Display text") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = linkUrl,
+                        onValueChange = { linkUrl = it },
+                        label = { Text("URL (https://...)") },
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val label = linkLabel.ifBlank { linkUrl }
+                    val md = "[$label]($linkUrl)"
+                    val s = contentField.selection.min.coerceIn(0, contentField.text.length)
+                    val e = contentField.selection.max.coerceIn(s, contentField.text.length)
+                    val nextText = contentField.text.substring(0, s) + md + contentField.text.substring(e)
+                    contentField = TextFieldValue(nextText, TextRange(s + md.length))
+                    viewModel.onContentChanged(nextText)
+                    showLinkDialog = false
+                }) { Text("Insert") }
+            },
+            dismissButton = { TextButton(onClick = { showLinkDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showColorMenu) {
+        AlertDialog(
+            onDismissRequest = { showColorMenu = false },
+            title = { Text("Apply Text Color") },
+            text = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Blue" to "FF1E63E9",
+                        "Crimson" to "FFC62828",
+                        "Green" to "FF2E7D32",
+                        "Purple" to "FF7C4DFF",
+                        "Orange" to "FFE65100",
+                    ).forEach { (name, hex) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val s = contentField.selection.min.coerceIn(0, contentField.text.length)
+                                val e = contentField.selection.max.coerceIn(s, contentField.text.length)
+                                if (s < e) {
+                                    viewModel.applyRichSpan(s, e, RichSpanType.TEXT_COLOR, hex)
+                                }
+                                showColorMenu = false
+                            },
+                            label = { Text(name) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showColorMenu = false }) { Text("Close") }
+            },
+        )
+    }
+
     if (showRevisionsDialog) {
         AlertDialog(
             onDismissRequest = { showRevisionsDialog = false },
@@ -576,13 +815,31 @@ fun NoteEditorScreen(
 @Composable
 private fun RichTextFormattingBar(
     selection: TextRange,
-    onApplySpan: (RichSpanType, String?) -> Unit,
-    onInsertSnippet: (String) -> Unit,
+    onBold: () -> Unit,
+    onItalic: () -> Unit,
+    onUnderline: () -> Unit,
+    onStrike: () -> Unit,
+    onHeading: (Int) -> Unit,
+    onBulletList: () -> Unit,
+    onNumberedList: () -> Unit,
+    onBlockquote: () -> Unit,
+    onCode: () -> Unit,
+    onDivider: () -> Unit,
+    onFontSize: () -> Unit,
+    onTextColor: () -> Unit,
+    onHighlight: () -> Unit,
+    onLink: () -> Unit,
     onToggleChecklist: () -> Unit,
     onTogglePreview: () -> Unit,
     isPreview: Boolean,
 ) {
-    Surface(tonalElevation = 4.dp) {
+    Surface(
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -593,51 +850,49 @@ private fun RichTextFormattingBar(
             IconButton(onClick = onTogglePreview) {
                 Icon(Icons.Outlined.Visibility, contentDescription = if (isPreview) "Edit mode" else "Preview rich text")
             }
-            IconButton(onClick = { onApplySpan(RichSpanType.BOLD, null) }) {
-                Icon(Icons.Outlined.FormatBold, contentDescription = "Bold")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.ITALIC, null) }) {
-                Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.UNDERLINE, null) }) {
-                Icon(Icons.Outlined.FormatUnderlined, contentDescription = "Underline")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.STRIKETHROUGH, null) }) {
-                Icon(Icons.Outlined.FormatStrikethrough, contentDescription = "Strikethrough")
-            }
-            IconButton(onClick = {
-                if (selection.collapsed) onInsertSnippet("# Heading") else onApplySpan(RichSpanType.HEADING_1, null)
-            }) {
-                Icon(Icons.Outlined.Title, contentDescription = "Heading")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.FONT_SIZE, "20") }) {
-                Icon(Icons.Outlined.FormatSize, contentDescription = "Larger font")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.TEXT_COLOR, "FF1E63E9") }) {
-                Icon(Icons.Outlined.FormatColorText, contentDescription = "Text color")
-            }
-            IconButton(onClick = { onApplySpan(RichSpanType.HIGHLIGHT, "66FFEE58") }) {
-                Icon(Icons.Outlined.FormatColorFill, contentDescription = "Highlight")
-            }
-            IconButton(onClick = { onInsertSnippet("- ") }) {
+            TextButton(onClick = { onHeading(1) }) { Text("H1", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { onHeading(2) }) { Text("H2", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { onHeading(3) }) { Text("H3", fontWeight = FontWeight.Bold) }
+            IconButton(onClick = onBulletList) {
                 Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, contentDescription = "Bullet list")
             }
-            IconButton(onClick = { onInsertSnippet("1. ") }) {
+            IconButton(onClick = onNumberedList) {
                 Icon(Icons.Outlined.FormatListNumbered, contentDescription = "Numbered list")
             }
             IconButton(onClick = onToggleChecklist) {
                 Icon(Icons.Outlined.CheckBox, contentDescription = "Checklist")
             }
-            IconButton(onClick = { onApplySpan(RichSpanType.LINK, "https://") }) {
+            IconButton(onClick = onBold) {
+                Icon(Icons.Outlined.FormatBold, contentDescription = "Bold")
+            }
+            IconButton(onClick = onItalic) {
+                Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic")
+            }
+            IconButton(onClick = onUnderline) {
+                Icon(Icons.Outlined.FormatUnderlined, contentDescription = "Underline")
+            }
+            IconButton(onClick = onStrike) {
+                Icon(Icons.Outlined.FormatStrikethrough, contentDescription = "Strikethrough")
+            }
+            IconButton(onClick = onFontSize) {
+                Icon(Icons.Outlined.FormatSize, contentDescription = "Larger font")
+            }
+            IconButton(onClick = onTextColor) {
+                Icon(Icons.Outlined.FormatColorText, contentDescription = "Text color")
+            }
+            IconButton(onClick = onHighlight) {
+                Icon(Icons.Outlined.FormatColorFill, contentDescription = "Highlight")
+            }
+            IconButton(onClick = onLink) {
                 Icon(Icons.Outlined.Link, contentDescription = "Hyperlink")
             }
-            IconButton(onClick = { onInsertSnippet("```\ncode\n```") }) {
+            IconButton(onClick = onCode) {
                 Icon(Icons.Outlined.Code, contentDescription = "Code block")
             }
-            IconButton(onClick = { onInsertSnippet("> ") }) {
+            IconButton(onClick = onBlockquote) {
                 Icon(Icons.Outlined.FormatQuote, contentDescription = "Blockquote")
             }
-            IconButton(onClick = { onInsertSnippet("---") }) {
+            IconButton(onClick = onDivider) {
                 Icon(Icons.Outlined.HorizontalRule, contentDescription = "Divider")
             }
         }

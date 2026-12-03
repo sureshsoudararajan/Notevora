@@ -34,8 +34,11 @@ interface NoteRepository {
     suspend fun restoreRevision(noteId: String, revisionId: String): AppResult<Note>
 
     fun observeFolders(): Flow<List<Folder>>
+    fun observeTrashedFolders(): Flow<List<Folder>>
     suspend fun saveFolder(folder: Folder): AppResult<Folder>
-    suspend fun deleteFolder(folderId: String, moveNotesToRoot: Boolean = true): AppResult<Unit>
+    suspend fun deleteFolder(folderId: String, moveNotesToRoot: Boolean = false): AppResult<Unit>
+    suspend fun restoreFolderFromTrash(folderId: String): AppResult<Unit>
+    suspend fun deleteFolderPermanently(folderId: String): AppResult<Unit>
 
     fun observeTags(): Flow<List<Tag>>
     suspend fun saveTag(tag: Tag): AppResult<Tag>

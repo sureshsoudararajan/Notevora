@@ -55,7 +55,7 @@ data class NoteRevisionEntity(
 
 @Entity(
     tableName = "folders",
-    indices = [Index("parentId")],
+    indices = [Index("parentId"), Index("isTrashed")],
 )
 data class FolderEntity(
     @PrimaryKey val id: String,
@@ -65,6 +65,8 @@ data class FolderEntity(
     val iconName: String,
     val sortOrder: Int,
     val createdAtMs: Long,
+    val isTrashed: Boolean = false,
+    val trashedAtMs: Long? = null,
 )
 
 @Entity(tableName = "tags")

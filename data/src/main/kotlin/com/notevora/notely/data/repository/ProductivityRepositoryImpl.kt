@@ -20,7 +20,9 @@ import com.notevora.notely.domain.repository.ProductivityRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -39,17 +41,17 @@ class ProductivityRepositoryImpl @Inject constructor(
 ) : ProductivityRepository {
 
     override fun observeReminders(includeCompleted: Boolean): Flow<List<NoteReminder>> =
-        mediaDao.observeAllReminders().map { list ->
-            if (crypto.isLocked.value) emptyList()
+        combine(mediaDao.observeAllReminders(), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList()
             else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
                 .filter { includeCompleted || !it.isCompleted }
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeRemindersForNote(noteId: String): Flow<List<NoteReminder>> =
-        mediaDao.observeRemindersForNote(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList()
+        combine(mediaDao.observeRemindersForNote(noteId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList()
             else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun saveReminder(reminder: NoteReminder): AppResult<NoteReminder> = withContext(Dispatchers.IO) {
         runCatching {

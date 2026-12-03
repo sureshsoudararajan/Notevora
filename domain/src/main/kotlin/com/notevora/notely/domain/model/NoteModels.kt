@@ -101,6 +101,8 @@ data class Folder(
     val sortOrder: Int = 0,
     val createdAtMs: Long,
     val noteCount: Int = 0,
+    val isTrashed: Boolean = false,
+    val trashedAtMs: Long? = null,
 )
 
 data class Tag(

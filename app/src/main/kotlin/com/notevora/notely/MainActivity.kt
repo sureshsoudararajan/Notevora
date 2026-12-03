@@ -2,8 +2,10 @@ package com.notevora.notely
 
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -13,6 +15,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notevora.notely.core.ui.theme.NotevoraTheme
+import com.notevora.notely.domain.model.ThemeMode
 import com.notevora.notely.feature.security.AppLockGateScreen
 import com.notevora.notely.feature.security.InitialRecoverySecretDialog
 import com.notevora.notely.feature.security.SecurityViewModel
@@ -37,6 +40,28 @@ class MainActivity : FragmentActivity() {
 
             val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
             val securityState by securityViewModel.uiState.collectAsStateWithLifecycle()
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (settingsState.themeConfig.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.AMOLED_BLACK -> true
+            }
+
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                )
+            }
 
             // Dynamically enforce FLAG_SECURE to prevent recent-apps & screenshot exposure
             LaunchedEffect(securityState.lockConfig.protectRecentsAndScreenshots) {

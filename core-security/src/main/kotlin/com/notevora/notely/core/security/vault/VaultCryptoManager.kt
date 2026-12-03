@@ -90,6 +90,9 @@ class VaultCryptoManager @Inject constructor(
     private val _isLocked = MutableStateFlow(false)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    private val _isVaultReady = MutableStateFlow(false)
+    val isVaultReady: StateFlow<Boolean> = _isVaultReady.asStateFlow()
+
     private val aadUserDek = "NOTELY_USER_WRAPPED_DEK_V1".toByteArray(StandardCharsets.UTF_8)
     private val aadRecoveryDek = "NOTELY_RECOVERY_WRAPPED_DEK_V1".toByteArray(StandardCharsets.UTF_8)
 
@@ -157,6 +160,7 @@ class VaultCryptoManager @Inject constructor(
                 }
                 activeDek = newDek.copyOf()
                 _isLocked.value = false
+                _isVaultReady.value = true
                 return recoverySecret
             } finally {
                 CryptoPrimitives.zeroize(newDek, recoveryKek)
@@ -172,9 +176,13 @@ class VaultCryptoManager @Inject constructor(
                 }
             }
             _isLocked.value = false
+            _isVaultReady.value = activeDek != null
         } else {
             if (activeDek == null) {
                 _isLocked.value = true
+                _isVaultReady.value = false
+            } else {
+                _isVaultReady.value = true
             }
         }
         return null
@@ -208,6 +216,7 @@ class VaultCryptoManager @Inject constructor(
                 }
                 activeDek = dek.copyOf()
                 _isLocked.value = false
+                _isVaultReady.value = true
                 generatedRecovery ?: (prefs[Keys.RECOVERY_HINT] ?: "Configured")
             } finally {
                 CryptoPrimitives.zeroize(kek)
@@ -234,6 +243,7 @@ class VaultCryptoManager @Inject constructor(
             activeDek?.fill(0)
             activeDek = dek
             _isLocked.value = false
+            _isVaultReady.value = true
             true
         } catch (_: Throwable) {
             false
@@ -249,6 +259,7 @@ class VaultCryptoManager @Inject constructor(
         activeDek?.fill(0)
         activeDek = dek
         _isLocked.value = false
+        _isVaultReady.value = true
         true
     }
 
@@ -258,6 +269,7 @@ class VaultCryptoManager @Inject constructor(
             activeDek?.fill(0)
             activeDek = null
             _isLocked.value = true
+            _isVaultReady.value = false
         }
     }
 

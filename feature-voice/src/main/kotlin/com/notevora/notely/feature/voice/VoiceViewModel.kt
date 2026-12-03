@@ -174,6 +174,8 @@ class VoiceViewModel @Inject constructor(
                     appendTranscriptToNote(rec.noteId, res.data)
                     _statusMessage.value = "Offline transcription completed (${res.data.size} segments)"
                 }
+            } else {
+                _statusMessage.value = "Recording saved. Download ${langModel?.displayName ?: selectedLanguageCode.uppercase()} model in Speech Language Manager to transcribe offline."
             }
         }
     }

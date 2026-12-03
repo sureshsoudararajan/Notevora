@@ -47,6 +47,11 @@ class NotelyApplication : Application(), Configuration.Provider {
         super.onCreate()
         SafeLogger.isDebugEnabled = BuildConfig.DEBUG
 
+        // Pre-warm vault DEK off main thread immediately so notes/folders appear without delay
+        appScope.launch(Dispatchers.IO) {
+            runCatching { vaultCryptoManager.ensureInitialized() }
+        }
+
         scheduleReminderChecks()
         observeLifecycleLockPolicy()
         registerScreenOffLockReceiver()

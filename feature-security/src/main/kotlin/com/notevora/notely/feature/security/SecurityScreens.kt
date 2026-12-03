@@ -1,7 +1,13 @@
 package com.notevora.notely.feature.security
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,12 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -51,7 +60,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notevora.notely.core.common.Formatters
 import com.notevora.notely.domain.model.LockMethod
 import com.notevora.notely.domain.model.LockTimeout
+import java.nio.charset.StandardCharsets
 
 @Composable
 fun AppLockGateScreen(
@@ -91,20 +104,53 @@ fun AppLockGateScreen(
             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.size(16.dp))
             Text("Notevora Vault Locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            val isPin = state.lockConfig.lockMethod == LockMethod.PIN
+            val targetPinLength = state.lockConfig.pinLength
             Text(
-                "Enter your ${if (state.lockConfig.lockMethod == LockMethod.PIN) "PIN" else "password"} to decrypt your local notes and recordings.",
+                text = if (isPin) {
+                    "Enter your $targetPinLength-digit PIN to decrypt your local notes and recordings."
+                } else {
+                    "Enter your password to decrypt your local notes and recordings."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.size(20.dp))
 
+            if (isPin) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(bottom = 14.dp),
+                ) {
+                    repeat(targetPinLength) { idx ->
+                        val filled = idx < inputSecret.length
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (filled) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                )
+                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = inputSecret,
-                onValueChange = { inputSecret = it },
-                label = { Text(if (state.lockConfig.lockMethod == LockMethod.PIN) "PIN" else "Password") },
+                onValueChange = { raw ->
+                    inputSecret = if (isPin) {
+                        raw.filter { it.isDigit() }.take(targetPinLength)
+                    } else {
+                        raw
+                    }
+                },
+                label = { Text(if (isPin) "$targetPinLength-digit PIN" else "Password") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = if (state.lockConfig.lockMethod == LockMethod.PIN) KeyboardType.NumberPassword else KeyboardType.Password,
+                    keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Password,
                 ),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -185,13 +231,41 @@ fun InitialRecoverySecretDialog(
     secret: String,
     onConfirmedSaved: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var savedStatus by remember { mutableStateOf<String?>(null) }
+
+    val saveTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val payload = buildString {
+                    appendLine("NOTEVORA (NOTELY) - ENCRYPTED VAULT RECOVERY KEY")
+                    appendLine("Created: ${Formatters.formatDateTime(System.currentTimeMillis())}")
+                    appendLine()
+                    appendLine("Recovery Secret:")
+                    appendLine(secret)
+                    appendLine()
+                    appendLine("IMPORTANT:")
+                    appendLine("Store this file in a secure offline location (e.g. USB drive or password manager).")
+                    appendLine("Losing both your app PIN/password and this recovery secret makes encrypted data permanently unrecoverable.")
+                }
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
+                } ?: error("Unable to open chosen file location")
+                savedStatus = "Saved recovery key .txt file successfully!"
+            }.onFailure { err ->
+                savedStatus = "Save failed: ${err.message}"
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = {},
         title = { Text("Save Your Recovery Secret") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Notevora created your local 256-bit encrypted vault. Write down or store this recovery secret safely offline. Losing both your password and recovery secret makes data permanently unrecoverable.",
+                    "Notevora created your local 256-bit encrypted vault. Screenshots are blocked for security—save this recovery secret as a .txt file to your chosen folder or copy it safely offline.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
@@ -200,6 +274,35 @@ fun InitialRecoverySecretDialog(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(12.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { saveTxtLauncher.launch("notevora_recovery_key.txt") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.Download, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save .txt")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(secret))
+                            savedStatus = "Copied recovery secret to clipboard"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy")
+                    }
+                }
+                savedStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -319,8 +422,14 @@ fun AppLockSettingsScreen(
     var showChangeDialog by remember { mutableStateOf(false) }
     var showDisableDialog by remember { mutableStateOf(false) }
 
-    var selectedMethod by remember { mutableStateOf(LockMethod.PIN) }
-    var selectedPinLen by remember { mutableIntStateOf(state.lockConfig.pinLength) }
+    var selectedMethod by remember(state.lockConfig.lockMethod) {
+        mutableStateOf(
+            if (state.lockConfig.lockMethod == LockMethod.PASSWORD) LockMethod.PASSWORD else LockMethod.PIN,
+        )
+    }
+    var selectedPinLen by remember(state.lockConfig.pinLength) {
+        mutableIntStateOf(state.lockConfig.pinLength)
+    }
     var newSecret by remember { mutableStateOf("") }
     var currentSecret by remember { mutableStateOf("") }
 
@@ -361,7 +470,15 @@ fun AppLockSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("App Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (state.lockConfig.isEnabled) "Active (${state.lockConfig.lockMethod.name})" else "Disabled",
+                            if (state.lockConfig.isEnabled) {
+                                if (state.lockConfig.lockMethod == LockMethod.PIN) {
+                                    "Active (PIN · ${state.lockConfig.pinLength} digits)"
+                                } else {
+                                    "Active (Password)"
+                                }
+                            } else {
+                                "Disabled"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -454,13 +571,26 @@ fun AppLockSettingsScreen(
                     if (selectedMethod == LockMethod.PIN) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(4, 6, 8).forEach { len ->
-                                FilterChip(selected = selectedPinLen == len, onClick = { selectedPinLen = len }, label = { Text("$len digits") })
+                                FilterChip(
+                                    selected = selectedPinLen == len,
+                                    onClick = {
+                                        selectedPinLen = len
+                                        newSecret = newSecret.filter { it.isDigit() }.take(len)
+                                    },
+                                    label = { Text("$len digits") },
+                                )
                             }
                         }
                     }
                     OutlinedTextField(
                         value = newSecret,
-                        onValueChange = { newSecret = it },
+                        onValueChange = { raw ->
+                            newSecret = if (selectedMethod == LockMethod.PIN) {
+                                raw.filter { it.isDigit() }.take(selectedPinLen)
+                            } else {
+                                raw
+                            }
+                        },
                         label = { Text(if (selectedMethod == LockMethod.PIN) "Enter $selectedPinLen-digit PIN" else "Enter Password (min 6 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(
@@ -477,7 +607,8 @@ fun AppLockSettingsScreen(
                         newSecret = ""
                         showSetupDialog = false
                     },
-                    enabled = (selectedMethod == LockMethod.PIN && newSecret.length >= 4) || (selectedMethod == LockMethod.PASSWORD && newSecret.length >= 6),
+                    enabled = (selectedMethod == LockMethod.PIN && newSecret.length == selectedPinLen) ||
+                        (selectedMethod == LockMethod.PASSWORD && newSecret.length >= 6),
                 ) { Text("Enable") }
             },
             dismissButton = { TextButton(onClick = { showSetupDialog = false }) { Text("Cancel") } },
@@ -495,27 +626,58 @@ fun AppLockSettingsScreen(
                         onValueChange = { currentSecret = it },
                         label = { Text("Current PIN / Password") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (state.lockConfig.lockMethod == LockMethod.PIN) KeyboardType.NumberPassword else KeyboardType.Password,
+                        ),
                         singleLine = true,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = selectedMethod == LockMethod.PIN, onClick = { selectedMethod = LockMethod.PIN }, label = { Text("PIN") })
-                        FilterChip(selected = selectedMethod == LockMethod.PASSWORD, onClick = { selectedMethod = LockMethod.PASSWORD }, label = { Text("Password") })
+                        FilterChip(selected = selectedMethod == LockMethod.PIN, onClick = { selectedMethod = LockMethod.PIN; newSecret = "" }, label = { Text("PIN") })
+                        FilterChip(selected = selectedMethod == LockMethod.PASSWORD, onClick = { selectedMethod = LockMethod.PASSWORD; newSecret = "" }, label = { Text("Password") })
+                    }
+                    if (selectedMethod == LockMethod.PIN) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(4, 6, 8).forEach { len ->
+                                FilterChip(
+                                    selected = selectedPinLen == len,
+                                    onClick = {
+                                        selectedPinLen = len
+                                        newSecret = newSecret.filter { it.isDigit() }.take(len)
+                                    },
+                                    label = { Text("$len digits") },
+                                )
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = newSecret,
-                        onValueChange = { newSecret = it },
-                        label = { Text("New PIN / Password") },
+                        onValueChange = { raw ->
+                            newSecret = if (selectedMethod == LockMethod.PIN) {
+                                raw.filter { it.isDigit() }.take(selectedPinLen)
+                            } else {
+                                raw
+                            }
+                        },
+                        label = { Text(if (selectedMethod == LockMethod.PIN) "New $selectedPinLen-digit PIN" else "New Password (min 6 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (selectedMethod == LockMethod.PIN) KeyboardType.NumberPassword else KeyboardType.Password,
+                        ),
                         singleLine = true,
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.changePassword(currentSecret, selectedMethod, newSecret, newSecret.length)
-                    currentSecret = ""; newSecret = ""
-                    showChangeDialog = false
-                }) { Text("Update") }
+                TextButton(
+                    onClick = {
+                        viewModel.changePassword(currentSecret, selectedMethod, newSecret, selectedPinLen)
+                        currentSecret = ""; newSecret = ""
+                        showChangeDialog = false
+                    },
+                    enabled = currentSecret.isNotEmpty() &&
+                        ((selectedMethod == LockMethod.PIN && newSecret.length == selectedPinLen) ||
+                            (selectedMethod == LockMethod.PASSWORD && newSecret.length >= 6)),
+                ) { Text("Update") }
             },
             dismissButton = { TextButton(onClick = { showChangeDialog = false }) { Text("Cancel") } },
         )

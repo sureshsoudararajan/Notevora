@@ -23,6 +23,7 @@ import com.notevora.notely.domain.repository.NoteRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -49,6 +50,7 @@ class NoteRepositoryImpl @Inject constructor(
             mediaDao.observeAllDrawings(),
             mediaDao.observeAllOcr(),
             mediaDao.observeAllAttachments(),
+            crypto.isVaultReady,
         ) { arr ->
             @Suppress("UNCHECKED_CAST")
             val entities = arr[0] as List<NoteEntity>
@@ -67,8 +69,9 @@ class NoteRepositoryImpl @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             val attNoteIds = (arr[5] as List<com.notevora.notely.core.database.entity.AttachmentEntity>)
                 .map { it.noteId }.toSet()
+            val vaultReady = arr[6] as Boolean
 
-            if (crypto.isLocked.value) {
+            if (!vaultReady) {
                 emptyList()
             } else {
                 entities.mapNotNull { entity ->
@@ -84,7 +87,7 @@ class NoteRepositoryImpl @Inject constructor(
                     }.getOrNull()
                 }
             }
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeAllActiveNotes(sortOrder: NoteSortOrder): Flow<List<Note>> =
         decryptNoteFlow(noteDao.observeAllActiveNotes()).map { notes -> sortNotes(notes, sortOrder) }
@@ -113,21 +116,21 @@ class NoteRepositoryImpl @Inject constructor(
         observeAllActiveNotes().map { list -> list.filter { tagId in it.tagIds } }
 
     override fun observeNoteById(noteId: String): Flow<Note?> =
-        noteDao.observeNoteById(noteId).map { entity ->
-            if (entity == null || crypto.isLocked.value) null
+        combine(noteDao.observeNoteById(noteId), crypto.isVaultReady) { entity, vaultReady ->
+            if (entity == null || !vaultReady) null
             else runCatching {
                 val tags = noteDao.getTagIdsForNote(noteId)
                 decryptNoteEntity(entity, tags, false, false, false, false)
             }.getOrNull()
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeRevisionsForNote(noteId: String): Flow<List<NoteRevision>> =
-        noteDao.observeRevisions(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList()
+        combine(noteDao.observeRevisions(noteId), crypto.isVaultReady) { list, vaultReady ->
+            if (!vaultReady) emptyList()
             else list.mapNotNull { rev ->
                 runCatching { decryptRevisionEntity(rev) }.getOrNull()
             }
-        }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun getNoteById(noteId: String): Note? = withContext(Dispatchers.IO) {
         if (crypto.isLocked.value) return@withContext null
@@ -263,6 +266,7 @@ class NoteRepositoryImpl @Inject constructor(
     override suspend fun emptyTrash(): AppResult<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             noteDao.emptyTrash()
+            noteDao.emptyTrashedFolders()
             AppResult.Success(Unit)
         }.getOrElse { AppResult.Error(AppError.StorageError("Empty trash failed", it)) }
     }
@@ -290,8 +294,8 @@ class NoteRepositoryImpl @Inject constructor(
     }
 
     override fun observeFolders(): Flow<List<Folder>> =
-        combine(noteDao.observeFolders(), noteDao.observeAllActiveNotes()) { folders, activeNotes ->
-            if (crypto.isLocked.value) {
+        combine(noteDao.observeFolders(), noteDao.observeAllActiveNotes(), crypto.isVaultReady) { folders, activeNotes, vaultReady ->
+            if (!vaultReady) {
                 emptyList()
             } else {
                 val directCounts = activeNotes.groupingBy { it.folderId }.eachCount()
@@ -307,11 +311,39 @@ class NoteRepositoryImpl @Inject constructor(
                             sortOrder = entity.sortOrder,
                             createdAtMs = entity.createdAtMs,
                             noteCount = directCounts[entity.id] ?: 0,
+                            isTrashed = entity.isTrashed,
+                            trashedAtMs = entity.trashedAtMs,
                         )
                     }.getOrNull()
                 }
             }
-        }
+        }.flowOn(Dispatchers.Default)
+
+    override fun observeTrashedFolders(): Flow<List<Folder>> =
+        combine(noteDao.observeTrashedFolders(), noteDao.observeTrashedNotes(), crypto.isVaultReady) { folders, trashedNotes, vaultReady ->
+            if (!vaultReady) {
+                emptyList()
+            } else {
+                val trashedCounts = trashedNotes.groupingBy { it.folderId }.eachCount()
+                folders.mapNotNull { entity ->
+                    runCatching {
+                        val aad = "folders:${entity.id}"
+                        Folder(
+                            id = entity.id,
+                            name = crypto.decryptField(entity.encryptedName, aad),
+                            parentId = entity.parentId,
+                            colorArgb = entity.colorArgb,
+                            iconName = entity.iconName,
+                            sortOrder = entity.sortOrder,
+                            createdAtMs = entity.createdAtMs,
+                            noteCount = trashedCounts[entity.id] ?: 0,
+                            isTrashed = entity.isTrashed,
+                            trashedAtMs = entity.trashedAtMs,
+                        )
+                    }.getOrNull()
+                }
+            }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun saveFolder(folder: Folder): AppResult<Folder> = withContext(Dispatchers.IO) {
         runCatching {
@@ -325,6 +357,8 @@ class NoteRepositoryImpl @Inject constructor(
                     iconName = folder.iconName,
                     sortOrder = folder.sortOrder,
                     createdAtMs = folder.createdAtMs,
+                    isTrashed = folder.isTrashed,
+                    trashedAtMs = folder.trashedAtMs,
                 ),
             )
             AppResult.Success(folder)
@@ -333,17 +367,67 @@ class NoteRepositoryImpl @Inject constructor(
 
     override suspend fun deleteFolder(folderId: String, moveNotesToRoot: Boolean): AppResult<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val allFolders = noteDao.getAllFoldersRaw()
+            val subtreeIds = collectSubtreeFolderIds(folderId, allFolders)
             if (moveNotesToRoot) {
-                noteDao.clearFolderFromNotes(folderId)
+                subtreeIds.forEach { noteDao.clearFolderFromNotes(it) }
+                noteDao.deleteFoldersByIds(subtreeIds)
+            } else {
+                val now = System.currentTimeMillis()
+                noteDao.trashFolders(subtreeIds, now)
+                noteDao.moveNotesInFoldersToTrash(subtreeIds, now)
             }
-            noteDao.deleteFolderById(folderId)
             AppResult.Success(Unit)
         }.getOrElse { AppResult.Error(AppError.StorageError("Delete folder failed", it)) }
     }
 
+    override suspend fun restoreFolderFromTrash(folderId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val allFolders = noteDao.getAllFoldersRaw()
+            val target = allFolders.firstOrNull { it.id == folderId }
+            val parentIsStillTrashed = target?.parentId != null &&
+                allFolders.firstOrNull { it.id == target.parentId }?.isTrashed == true
+            if (parentIsStillTrashed) {
+                noteDao.clearFolderParent(folderId)
+            }
+            val subtreeIds = collectSubtreeFolderIds(folderId, allFolders)
+            noteDao.restoreFolders(subtreeIds)
+            noteDao.restoreNotesInFoldersFromTrash(subtreeIds)
+            AppResult.Success(Unit)
+        }.getOrElse { AppResult.Error(AppError.StorageError("Restore folder failed", it)) }
+    }
+
+    override suspend fun deleteFolderPermanently(folderId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val allFolders = noteDao.getAllFoldersRaw()
+            val subtreeIds = collectSubtreeFolderIds(folderId, allFolders)
+            val noteIds = noteDao.getNoteIdsByFolderIds(subtreeIds).toSet()
+            if (noteIds.isNotEmpty()) {
+                noteDao.deleteRevisionsForNotes(noteIds)
+                noteDao.deleteNotesByIds(noteIds)
+            }
+            noteDao.deleteFoldersByIds(subtreeIds)
+            AppResult.Success(Unit)
+        }.getOrElse { AppResult.Error(AppError.StorageError("Permanent folder delete failed", it)) }
+    }
+
+    private fun collectSubtreeFolderIds(rootId: String, allFolders: List<FolderEntity>): Set<String> {
+        val result = linkedSetOf(rootId)
+        val queue = ArrayDeque<String>().apply { add(rootId) }
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            allFolders.filter { it.parentId == current }.forEach { child ->
+                if (result.add(child.id)) {
+                    queue.addLast(child.id)
+                }
+            }
+        }
+        return result
+    }
+
     override fun observeTags(): Flow<List<Tag>> =
-        combine(noteDao.observeTags(), noteDao.observeAllNoteTags()) { tags, refs ->
-            if (crypto.isLocked.value) {
+        combine(noteDao.observeTags(), noteDao.observeAllNoteTags(), crypto.isVaultReady) { tags, refs, vaultReady ->
+            if (!vaultReady) {
                 emptyList()
             } else {
                 val counts = refs.groupingBy { it.tagId }.eachCount()
@@ -360,7 +444,7 @@ class NoteRepositoryImpl @Inject constructor(
                     }.getOrNull()
                 }
             }
-        }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun saveTag(tag: Tag): AppResult<Tag> = withContext(Dispatchers.IO) {
         runCatching {

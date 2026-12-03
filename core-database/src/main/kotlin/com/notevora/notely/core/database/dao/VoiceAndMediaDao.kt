@@ -38,6 +38,9 @@ interface VoiceAndSpeechDao {
     @Query("DELETE FROM audio_recordings WHERE id = :recordingId")
     suspend fun deleteRecording(recordingId: String)
 
+    @Query("UPDATE audio_recordings SET transcriptionStatus = 'IDLE' WHERE transcriptionStatus = 'PROCESSING'")
+    suspend fun resetStaleProcessingRecordings()
+
     @Query("SELECT * FROM transcript_segments WHERE recordingId = :recordingId ORDER BY sortOrder ASC")
     fun observeSegments(recordingId: String): Flow<List<TranscriptSegmentEntity>>
 

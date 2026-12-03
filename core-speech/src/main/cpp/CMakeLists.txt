@@ -14,6 +14,10 @@ set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(whisper.cpp EXCLUDE_FROM_ALL)
 
+# Always optimize Whisper/GGML inference (-O3) even in Debug APK so transcription is responsive
+target_compile_options(ggml PRIVATE -O3)
+target_compile_options(whisper PRIVATE -O3)
+
 add_library(
     notely_whisper
     SHARED
@@ -27,8 +31,8 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp/ggml/include
 )
 
+target_compile_options(notely_whisper PRIVATE -O3 -ffunction-sections -fdata-sections)
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(notely_whisper PRIVATE -O3 -ffunction-sections -fdata-sections)
     target_link_options(notely_whisper PRIVATE -Wl,--gc-sections)
 endif()
 

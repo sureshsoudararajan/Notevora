@@ -117,6 +117,7 @@ class NoteEditorViewModel @Inject constructor(
 
     fun loadNote(noteId: String?, initialType: NoteType = NoteType.TEXT) {
         if (noteId != null && noteId == currentNoteId) return
+        if (noteId == null && currentNoteId.isNotBlank() && _editorState.value.title.isEmpty() && _editorState.value.content.isEmpty()) return
         undoStack.clear()
         redoStack.clear()
 
@@ -187,12 +188,14 @@ class NoteEditorViewModel @Inject constructor(
         scheduleAutoSave()
     }
 
-    fun onContentChanged(newContent: String) {
+    fun onContentChanged(newContent: String, updatedSpans: List<RichTextSpan>? = null) {
         pushUndoSnapshot()
+        val finalSpans = updatedSpans ?: adjustSpansForTextEdit(_editorState.value.content, newContent, _editorState.value.richSpans)
         val metrics = TextMetricsCalculator.compute(newContent + "\n" + _editorState.value.checklistItems.joinToString("\n") { it.text })
         _editorState.update {
             it.copy(
                 content = newContent,
+                richSpans = finalSpans,
                 wordCount = metrics.wordCount,
                 characterCount = metrics.characterCount,
                 readingTimeMinutes = metrics.readingTimeMinutes,
@@ -202,6 +205,32 @@ class NoteEditorViewModel @Inject constructor(
             )
         }
         scheduleAutoSave()
+    }
+
+    private fun adjustSpansForTextEdit(
+        oldText: String,
+        newText: String,
+        spans: List<RichTextSpan>,
+    ): List<RichTextSpan> {
+        if (spans.isEmpty() || oldText == newText) return spans
+        var prefix = 0
+        val minLen = minOf(oldText.length, newText.length)
+        while (prefix < minLen && oldText[prefix] == newText[prefix]) prefix++
+        val delta = newText.length - oldText.length
+        return spans.mapNotNull { span ->
+            when {
+                span.end <= prefix -> span
+                span.start >= prefix -> {
+                    val ns = (span.start + delta).coerceIn(0, newText.length)
+                    val ne = (span.end + delta).coerceIn(ns, newText.length)
+                    if (ns < ne) span.copy(start = ns, end = ne) else null
+                }
+                else -> {
+                    val ne = (span.end + delta).coerceIn(span.start, newText.length)
+                    if (span.start < ne) span.copy(end = ne) else null
+                }
+            }
+        }
     }
 
     fun applyRichSpan(start: Int, end: Int, type: RichSpanType, value: String? = null) {

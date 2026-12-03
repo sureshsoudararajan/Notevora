@@ -38,6 +38,7 @@ data class NotesUiState(
     val archivedNotes: List<Note> = emptyList(),
     val trashedNotes: List<Note> = emptyList(),
     val folders: List<Folder> = emptyList(),
+    val trashedFolders: List<Folder> = emptyList(),
     val tags: List<Tag> = emptyList(),
     val reminders: List<NoteReminder> = emptyList(),
     val attachments: List<AttachmentItem> = emptyList(),
@@ -72,6 +73,7 @@ class NotesViewModel @Inject constructor(
         noteRepository.observeArchivedNotes(),
         noteRepository.observeTrashedNotes(),
         noteRepository.observeFolders(),
+        noteRepository.observeTrashedFolders(),
         noteRepository.observeTags(),
         productivityRepository.observeReminders(includeCompleted = true),
         mediaRepository.observeAllAttachments(),
@@ -88,12 +90,13 @@ class NotesViewModel @Inject constructor(
             archivedNotes = arr[4] as List<Note>,
             trashedNotes = arr[5] as List<Note>,
             folders = arr[6] as List<Folder>,
-            tags = arr[7] as List<Tag>,
-            reminders = arr[8] as List<NoteReminder>,
-            attachments = arr[9] as List<AttachmentItem>,
-            showProductivityOverview = (arr[10] as com.notevora.notely.domain.model.AppSettings).showProductivityOverviewOnHome,
-            sortOrder = arr[11] as NoteSortOrder,
-            selectedNoteIds = arr[12] as Set<String>,
+            trashedFolders = arr[7] as List<Folder>,
+            tags = arr[8] as List<Tag>,
+            reminders = arr[9] as List<NoteReminder>,
+            attachments = arr[10] as List<AttachmentItem>,
+            showProductivityOverview = (arr[11] as com.notevora.notely.domain.model.AppSettings).showProductivityOverviewOnHome,
+            sortOrder = arr[12] as NoteSortOrder,
+            selectedNoteIds = arr[13] as Set<String>,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NotesUiState())
 
@@ -182,7 +185,18 @@ class NotesViewModel @Inject constructor(
     }
 
     fun deleteFolder(folderId: String) = viewModelScope.launch {
-        noteRepository.deleteFolder(folderId, moveNotesToRoot = true)
+        noteRepository.deleteFolder(folderId, moveNotesToRoot = false)
+        _statusMessage.value = "Folder and its contents moved to Recycle Bin"
+    }
+
+    fun restoreFolderFromTrash(folderId: String) = viewModelScope.launch {
+        noteRepository.restoreFolderFromTrash(folderId)
+        _statusMessage.value = "Folder and contents restored"
+    }
+
+    fun deleteFolderPermanently(folderId: String) = viewModelScope.launch {
+        noteRepository.deleteFolderPermanently(folderId)
+        _statusMessage.value = "Folder permanently deleted"
     }
 
     fun createTag(name: String, colorArgb: Long? = null) = viewModelScope.launch {

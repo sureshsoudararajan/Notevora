@@ -71,6 +71,18 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE isTrashed = 1")
     suspend fun emptyTrash()
 
+    @Query("SELECT id FROM notes WHERE folderId IN (:folderIds)")
+    suspend fun getNoteIdsByFolderIds(folderIds: Set<String>): List<String>
+
+    @Query("UPDATE notes SET isTrashed = 1, trashedAtMs = :trashedAtMs, isPinned = 0 WHERE folderId IN (:folderIds) AND isTrashed = 0")
+    suspend fun moveNotesInFoldersToTrash(folderIds: Set<String>, trashedAtMs: Long)
+
+    @Query("UPDATE notes SET isTrashed = 0, trashedAtMs = NULL WHERE folderId IN (:folderIds) AND isTrashed = 1")
+    suspend fun restoreNotesInFoldersFromTrash(folderIds: Set<String>)
+
+    @Query("DELETE FROM notes WHERE folderId IN (:folderIds)")
+    suspend fun deleteNotesByFolderIds(folderIds: Set<String>)
+
     // Revisions
     @Query("SELECT * FROM note_revisions WHERE noteId = :noteId ORDER BY createdAtMs DESC")
     fun observeRevisions(noteId: String): Flow<List<NoteRevisionEntity>>
@@ -85,14 +97,32 @@ interface NoteDao {
     suspend fun deleteRevisionsForNotes(noteIds: Set<String>)
 
     // Folders
-    @Query("SELECT * FROM folders ORDER BY sortOrder ASC, createdAtMs ASC")
+    @Query("SELECT * FROM folders WHERE isTrashed = 0 ORDER BY sortOrder ASC, createdAtMs ASC")
     fun observeFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders WHERE isTrashed = 1 ORDER BY trashedAtMs DESC")
+    fun observeTrashedFolders(): Flow<List<FolderEntity>>
 
     @Query("SELECT * FROM folders")
     suspend fun getAllFoldersRaw(): List<FolderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolder(folder: FolderEntity)
+
+    @Query("UPDATE folders SET isTrashed = 1, trashedAtMs = :trashedAtMs WHERE id IN (:folderIds)")
+    suspend fun trashFolders(folderIds: Set<String>, trashedAtMs: Long)
+
+    @Query("UPDATE folders SET isTrashed = 0, trashedAtMs = NULL WHERE id IN (:folderIds)")
+    suspend fun restoreFolders(folderIds: Set<String>)
+
+    @Query("UPDATE folders SET parentId = NULL WHERE id = :folderId")
+    suspend fun clearFolderParent(folderId: String)
+
+    @Query("DELETE FROM folders WHERE id IN (:folderIds)")
+    suspend fun deleteFoldersByIds(folderIds: Set<String>)
+
+    @Query("DELETE FROM folders WHERE isTrashed = 1")
+    suspend fun emptyTrashedFolders()
 
     @Query("DELETE FROM folders WHERE id = :folderId")
     suspend fun deleteFolderById(folderId: String)

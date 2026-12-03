@@ -469,14 +469,18 @@ fun NotesFilterListScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val folderNames = remember(state.folders) { state.folders.associate { it.id to it.name } }
+    val folderNames = remember(state.folders, state.trashedFolders) {
+        (state.folders + state.trashedFolders).associate { it.id to it.name }
+    }
     val tagNames = remember(state.tags) { state.tags.associate { it.id to it.name } }
     val columns = if (isTabletExpanded) 2 else 1
+    val trashedFolders = if (isTrashMode) state.trashedFolders else emptyList()
+    val totalCount = notes.size + trashedFolders.size
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("$title (${notes.size})") },
+                title = { Text("$title ($totalCount)") },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
@@ -485,7 +489,7 @@ fun NotesFilterListScreen(
                     }
                 },
                 actions = {
-                    if (isTrashMode && notes.isNotEmpty()) {
+                    if (isTrashMode && totalCount > 0) {
                         TextButton(onClick = viewModel::emptyTrash) {
                             Text("Empty Trash")
                         }
@@ -494,7 +498,7 @@ fun NotesFilterListScreen(
             )
         },
     ) { padding ->
-        if (notes.isEmpty()) {
+        if (totalCount == 0) {
             NotelyEmptyState(
                 icon = if (isTrashMode) Icons.Outlined.Delete else Icons.Outlined.EditNote,
                 title = emptyTitle,
@@ -509,6 +513,51 @@ fun NotesFilterListScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalItemSpacing = 12.dp,
             ) {
+                if (trashedFolders.isNotEmpty()) {
+                    item(span = StaggeredGridItemSpan.FullLine) {
+                        Text(
+                            "Deleted Folders (${trashedFolders.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    items(trashedFolders, key = { "tr_folder_${it.id}" }) { folder ->
+                        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(folder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Text("${folder.noteCount} note(s) inside", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { viewModel.restoreFolderFromTrash(folder.id) }) {
+                                        Icon(Icons.Outlined.RestoreFromTrash, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Restore Folder")
+                                    }
+                                    TextButton(onClick = { viewModel.deleteFolderPermanently(folder.id) }) {
+                                        Icon(Icons.Outlined.DeleteForever, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Delete Forever")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (notes.isNotEmpty() && trashedFolders.isNotEmpty()) {
+                    item(span = StaggeredGridItemSpan.FullLine) {
+                        Text(
+                            "Deleted Notes (${notes.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
                 items(notes, key = { it.id }) { note ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         NotelyNoteCard(

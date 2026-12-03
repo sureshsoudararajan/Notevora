@@ -24,8 +24,12 @@ import com.notevora.notely.domain.repository.VoiceAndSpeechRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +53,7 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
 
     init {
         scope.launch {
+            voiceDao.resetStaleProcessingRecordings()
             seedDefaultLanguageModelsIfNeeded()
         }
     }
@@ -67,29 +72,29 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
     }
 
     override fun observeRecordingsForNote(noteId: String): Flow<List<AudioRecording>> =
-        voiceDao.observeRecordingsForNote(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(voiceDao.observeRecordingsForNote(noteId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeAllRecordings(): Flow<List<AudioRecording>> =
-        voiceDao.observeAllRecordings().map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(voiceDao.observeAllRecordings(), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeRecordingById(recordingId: String): Flow<AudioRecording?> =
-        voiceDao.observeRecordingById(recordingId).map { entity ->
-            if (entity == null || crypto.isLocked.value) null else runCatching { entity.toDomain() }.getOrNull()
-        }
+        combine(voiceDao.observeRecordingById(recordingId), crypto.isVaultReady) { entity, ready ->
+            if (entity == null || !ready) null else runCatching { entity.toDomain() }.getOrNull()
+        }.flowOn(Dispatchers.Default)
 
     override fun observeTranscriptSegments(recordingId: String): Flow<List<TranscriptSegment>> =
-        voiceDao.observeSegments(recordingId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(voiceDao.observeSegments(recordingId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeBookmarks(recordingId: String): Flow<List<AudioBookmark>> =
-        voiceDao.observeBookmarks(recordingId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(voiceDao.observeBookmarks(recordingId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun saveRecording(recording: AudioRecording): AppResult<AudioRecording> = withContext(Dispatchers.IO) {
         runCatching {
@@ -160,56 +165,64 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
         recordingId: String,
         languageCode: String,
         preferredEngine: TranscriptionEngineType?,
-    ): AppResult<List<TranscriptSegment>> = withContext(Dispatchers.IO) {
-        val recEntity = voiceDao.getRecordingById(recordingId)
-            ?: return@withContext AppResult.Error(AppError.NotFoundError("Recording not found"))
-        val rec = recEntity.toDomain()
+    ): AppResult<List<TranscriptSegment>> {
+        // Execute on repository application scope so navigating away does not cancel transcription
+        // mid-flight and leave the recording stuck in PROCESSING.
+        return scope.async {
+            val recEntity = voiceDao.getRecordingById(recordingId)
+                ?: return@async AppResult.Error(AppError.NotFoundError("Recording not found"))
+            val rec = recEntity.toDomain()
 
-        voiceDao.upsertRecording(
-            recEntity.copy(
-                languageCode = languageCode,
-                transcriptionStatus = TranscriptionStatus.PROCESSING.name,
-                updatedAtMs = System.currentTimeMillis(),
-            ),
-        )
-
-        return@withContext try {
-            seedDefaultLanguageModelsIfNeeded()
-            val model = voiceDao.getLanguageModel(languageCode)?.toDomain()
-                ?: LanguageModelCatalog.defaultCatalog().firstOrNull { it.code == languageCode }
-                ?: LanguageModelCatalog.defaultCatalog().first()
-
-            val encryptedAudioFile = recordingController.getEncryptedAudioFile(rec.encryptedFileName)
-            val result = speechCoordinator.transcribeWithWhisperOffline(
-                recordingId = recordingId,
-                encryptedAudioFile = encryptedAudioFile,
-                model = model,
-                languageCode = languageCode,
-            )
-
-            voiceDao.deleteSegmentsForRecording(recordingId)
-            if (result.segments.isNotEmpty()) {
-                voiceDao.insertSegments(result.segments.map { it.toEntity() })
-            }
             voiceDao.upsertRecording(
                 recEntity.copy(
                     languageCode = languageCode,
-                    transcriptionStatus = TranscriptionStatus.COMPLETED.name,
-                    transcriptionEngine = result.engineUsed.name,
-                    isOfflineTranscription = result.isOffline,
+                    transcriptionStatus = TranscriptionStatus.PROCESSING.name,
                     updatedAtMs = System.currentTimeMillis(),
                 ),
             )
-            AppResult.Success(result.segments)
-        } catch (t: Throwable) {
-            voiceDao.upsertRecording(
-                recEntity.copy(
-                    transcriptionStatus = TranscriptionStatus.FAILED.name,
-                    updatedAtMs = System.currentTimeMillis(),
-                ),
-            )
-            AppResult.Error(AppError.UnknownError(t.message ?: "Transcription failed", t))
-        }
+
+            try {
+                seedDefaultLanguageModelsIfNeeded()
+                val model = voiceDao.getLanguageModel(languageCode)?.toDomain()
+                    ?: LanguageModelCatalog.defaultCatalog().firstOrNull { it.code == languageCode }
+                    ?: LanguageModelCatalog.defaultCatalog().first()
+
+                val encryptedAudioFile = recordingController.getEncryptedAudioFile(rec.encryptedFileName)
+                val result = speechCoordinator.transcribeWithWhisperOffline(
+                    recordingId = recordingId,
+                    encryptedAudioFile = encryptedAudioFile,
+                    model = model,
+                    languageCode = languageCode,
+                )
+
+                withContext(NonCancellable) {
+                    voiceDao.deleteSegmentsForRecording(recordingId)
+                    if (result.segments.isNotEmpty()) {
+                        voiceDao.insertSegments(result.segments.map { it.toEntity() })
+                    }
+                    voiceDao.upsertRecording(
+                        recEntity.copy(
+                            languageCode = languageCode,
+                            transcriptionStatus = TranscriptionStatus.COMPLETED.name,
+                            transcriptionEngine = result.engineUsed.name,
+                            isOfflineTranscription = result.isOffline,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                AppResult.Success(result.segments)
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    voiceDao.upsertRecording(
+                        recEntity.copy(
+                            transcriptionStatus = TranscriptionStatus.FAILED.name,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                AppResult.Error(AppError.UnknownError(t.message ?: "Transcription failed", t))
+            }
+        }.await()
     }
 
     override suspend fun saveBookmark(bookmark: AudioBookmark): AppResult<AudioBookmark> = withContext(Dispatchers.IO) {

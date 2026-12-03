@@ -65,8 +65,10 @@ Java_com_notevora_notely_core_speech_WhisperNativeBridge_nativeTranscribeFloatPc
 
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     unsigned int hwThreads = std::thread::hardware_concurrency();
-    int targetThreads = numThreads > 0 ? numThreads : static_cast<int>(std::max(1u, std::min(4u, hwThreads)));
+    int targetThreads = numThreads > 0 ? numThreads : static_cast<int>(std::max(1u, std::min(6u, hwThreads)));
     params.n_threads = targetThreads;
+    params.greedy.best_of = 1;
+    params.no_context = true;
     params.print_realtime = false;
     params.print_progress = false;
     params.print_timestamps = false;

@@ -20,6 +20,8 @@ import com.notevora.notely.domain.repository.DrawingOcrAttachmentRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -57,14 +59,14 @@ class DrawingOcrAttachmentRepositoryImpl @Inject constructor(
     fun getEncryptedAttachmentFile(encryptedFileName: String): File = File(attachmentsDir, encryptedFileName)
 
     override fun observeDrawingsForNote(noteId: String): Flow<List<DrawingDocument>> =
-        mediaDao.observeDrawingsForNote(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeDrawingsForNote(noteId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeAllDrawings(): Flow<List<DrawingDocument>> =
-        mediaDao.observeAllDrawings().map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeAllDrawings(), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun getDrawingById(drawingId: String): DrawingDocument? = withContext(Dispatchers.IO) {
         if (crypto.isLocked.value) return@withContext null
@@ -106,14 +108,14 @@ class DrawingOcrAttachmentRepositoryImpl @Inject constructor(
     }
 
     override fun observeOcrResultsForNote(noteId: String): Flow<List<OcrScanResult>> =
-        mediaDao.observeOcrForNote(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeOcrForNote(noteId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeAllOcrResults(): Flow<List<OcrScanResult>> =
-        mediaDao.observeAllOcr().map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeAllOcr(), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun saveOcrResult(result: OcrScanResult): AppResult<OcrScanResult> = withContext(Dispatchers.IO) {
         runCatching {
@@ -149,14 +151,14 @@ class DrawingOcrAttachmentRepositoryImpl @Inject constructor(
     }
 
     override fun observeAttachmentsForNote(noteId: String): Flow<List<AttachmentItem>> =
-        mediaDao.observeAttachmentsForNote(noteId).map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeAttachmentsForNote(noteId), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override fun observeAllAttachments(): Flow<List<AttachmentItem>> =
-        mediaDao.observeAllAttachments().map { list ->
-            if (crypto.isLocked.value) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
-        }
+        combine(mediaDao.observeAllAttachments(), crypto.isVaultReady) { list, ready ->
+            if (!ready) emptyList() else list.mapNotNull { runCatching { it.toDomain() }.getOrNull() }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun importAttachmentFromUri(noteId: String, sourceUriString: String): AppResult<AttachmentItem> = withContext(Dispatchers.IO) {
         runCatching {

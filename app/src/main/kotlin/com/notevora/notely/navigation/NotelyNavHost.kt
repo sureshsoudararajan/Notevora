@@ -1,7 +1,15 @@
 package com.notevora.notely.navigation
 
 import android.net.Uri
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -151,6 +159,7 @@ fun NotelyNavHost(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showTopLevelNav && !isTabletExpanded) {
                 NavigationBar {
@@ -166,7 +175,13 @@ fun NotelyNavHost(
             }
         },
     ) { outerPadding ->
-        Row(modifier = Modifier.fillMaxSize().padding(outerPadding)) {
+        val bottomInsets = PaddingValues(bottom = outerPadding.calculateBottomPadding())
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottomInsets)
+                .consumeWindowInsets(bottomInsets),
+        ) {
             if (showTopLevelNav && isTabletExpanded) {
                 NavigationRail {
                     navItems.forEach { (route, label, icon) ->
@@ -188,6 +203,10 @@ fun NotelyNavHost(
                 navController = navController,
                 startDestination = Routes.HOME,
                 modifier = Modifier.weight(1f).fillMaxSize(),
+                enterTransition = { fadeIn(tween(150)) + slideInHorizontally(tween(160)) { it / 14 } },
+                exitTransition = { fadeOut(tween(110)) },
+                popEnterTransition = { fadeIn(tween(140)) },
+                popExitTransition = { fadeOut(tween(120)) + slideOutHorizontally(tween(140)) { it / 14 } },
             ) {
                 composable(Routes.HOME) {
                     HomeScreen(

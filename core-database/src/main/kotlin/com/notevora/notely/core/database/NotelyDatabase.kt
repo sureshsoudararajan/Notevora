@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.notevora.notely.core.database.dao.MediaAndProductivityDao
 import com.notevora.notely.core.database.dao.NoteDao
 import com.notevora.notely.core.database.dao.VoiceAndSpeechDao
@@ -45,7 +47,7 @@ import javax.inject.Singleton
         SearchHistoryEntity::class,
         SpeechLanguageModelEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class NotelyDatabase : RoomDatabase() {
@@ -58,10 +60,19 @@ abstract class NotelyDatabase : RoomDatabase() {
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    private val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE folders ADD COLUMN isTrashed INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE folders ADD COLUMN trashedAtMs INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_folders_isTrashed ON folders(isTrashed)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideNotelyDatabase(@ApplicationContext context: Context): NotelyDatabase =
         Room.databaseBuilder(context, NotelyDatabase::class.java, "notely_encrypted_vault.db")
+            .addMigrations(MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
 
