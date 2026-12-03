@@ -28,9 +28,10 @@ dependencies {
     implementation(project(":core-security"))
 
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.media3.exoplayer)
+    api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.session)
-    implementation(libs.androidx.media3.datasource)
+    api(libs.androidx.media3.ui)
+    api(libs.androidx.media3.datasource)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

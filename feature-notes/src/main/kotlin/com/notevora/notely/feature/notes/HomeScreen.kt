@@ -1,7 +1,9 @@
 package com.notevora.notely.feature.notes
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Archive
@@ -36,7 +40,9 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PushPin
@@ -51,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +66,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -72,17 +81,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.AppResult
 import com.notevora.notely.core.ui.components.NotelyEmptyState
 import com.notevora.notely.core.ui.components.NotelyNoteCard
 import com.notevora.notely.domain.model.Note
 import com.notevora.notely.domain.model.NoteSortOrder
 import com.notevora.notely.domain.model.NoteType
+import com.notevora.notely.domain.model.UrlPreviewMetadata
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -105,10 +121,16 @@ fun HomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var fabExpanded by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoveFolderDialog by remember { mutableStateOf(false) }
+    var showImportUrlDialog by remember { mutableStateOf(false) }
+    var importUrlInput by remember { mutableStateOf("https://") }
+    var urlPreviewLoading by remember { mutableStateOf(false) }
+    var urlPreviewError by remember { mutableStateOf<String?>(null) }
+    var urlPreviewMeta by remember { mutableStateOf<UrlPreviewMetadata?>(null) }
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
@@ -125,6 +147,10 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectedNoteIds.isNotEmpty()) {
+                val selectedNotes = state.activeNotes.filter { it.id in state.selectedNoteIds }
+                val allPinned = selectedNotes.isNotEmpty() && selectedNotes.all { it.isPinned }
+                val allFavorited = selectedNotes.isNotEmpty() && selectedNotes.all { it.isFavorite }
+                val allArchived = selectedNotes.isNotEmpty() && selectedNotes.all { it.isArchived }
                 TopAppBar(
                     title = { Text("${state.selectedNoteIds.size} selected") },
                     navigationIcon = {
@@ -133,17 +159,28 @@ fun HomeScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.bulkPin(true) }) {
-                            Icon(Icons.Outlined.PushPin, contentDescription = "Pin selected")
+                        IconButton(onClick = { viewModel.bulkPin(!allPinned) }) {
+                            Icon(
+                                imageVector = if (allPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (allPinned) "Unpin selected" else "Pin selected",
+                                tint = if (allPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                        IconButton(onClick = { viewModel.bulkFavorite(true) }) {
-                            Icon(Icons.Outlined.Favorite, contentDescription = "Favorite selected")
+                        IconButton(onClick = { viewModel.bulkFavorite(!allFavorited) }) {
+                            Icon(
+                                imageVector = if (allFavorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (allFavorited) "Remove from favorites" else "Add to favorites",
+                                tint = if (allFavorited) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                         IconButton(onClick = { showMoveFolderDialog = true }) {
                             Icon(Icons.Outlined.DriveFileMove, contentDescription = "Move to folder")
                         }
-                        IconButton(onClick = { viewModel.bulkArchive(true) }) {
-                            Icon(Icons.Outlined.Archive, contentDescription = "Archive selected")
+                        IconButton(onClick = { viewModel.bulkArchive(!allArchived) }) {
+                            Icon(
+                                imageVector = if (allArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                contentDescription = if (allArchived) "Unarchive selected" else "Archive selected",
+                            )
                         }
                         IconButton(onClick = {
                             onExportSelectedNotes(state.selectedNoteIds)
@@ -212,6 +249,13 @@ fun HomeScreen(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AnimatedVisibility(visible = fabExpanded) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SpeedDialRow("Import URL", Icons.Outlined.Language) {
+                            fabExpanded = false
+                            importUrlInput = "https://"
+                            urlPreviewError = null
+                            urlPreviewMeta = null
+                            showImportUrlDialog = true
+                        }
                         SpeedDialRow("Scan Document", Icons.Outlined.DocumentScanner) {
                             fabExpanded = false; onOpenOcrScanner()
                         }
@@ -318,7 +362,10 @@ fun HomeScreen(
                                         isSelected = note.id in state.selectedNoteIds,
                                         folderName = note.folderId?.let { folderNamesById[it] },
                                         tagNames = note.tagIds.mapNotNull { tagNamesById[it] },
-                                        onClick = { onOpenNote(note.id) },
+                                        onClick = {
+                                            if (state.selectedNoteIds.isNotEmpty()) viewModel.toggleSelection(note.id)
+                                            else onOpenNote(note.id)
+                                        },
                                         onLongClick = { viewModel.toggleSelection(note.id) },
                                     )
                                 }
@@ -376,6 +423,105 @@ fun HomeScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showMoveFolderDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showImportUrlDialog) {
+        val previewThumbBitmap = remember(urlPreviewMeta?.thumbnailBytes) {
+            urlPreviewMeta?.thumbnailBytes?.let { bytes ->
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!urlPreviewLoading) showImportUrlDialog = false },
+            title = { Text("Import URL with Open Graph") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = importUrlInput,
+                        onValueChange = { importUrlInput = it },
+                        label = { Text("Web URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            enabled = !urlPreviewLoading && importUrlInput.isNotBlank(),
+                            onClick = {
+                                urlPreviewLoading = true
+                                urlPreviewError = null
+                                coroutineScope.launch {
+                                    when (val res = viewModel.fetchUrlMetadata(importUrlInput)) {
+                                        is AppResult.Success -> urlPreviewMeta = res.data
+                                        is AppResult.Error -> urlPreviewError = res.error.message
+                                    }
+                                    urlPreviewLoading = false
+                                }
+                            },
+                        ) {
+                            Text(if (urlPreviewLoading) "Fetching…" else "Fetch OG Preview")
+                        }
+                        if (urlPreviewLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    urlPreviewError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    urlPreviewMeta?.let { meta ->
+                        Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                previewThumbBitmap?.let { bmp ->
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = "Open Graph thumbnail",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(10.dp)),
+                                    )
+                                }
+                                if (meta.siteName.isNotBlank()) {
+                                    Text(meta.siteName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(meta.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (meta.description.isNotBlank()) {
+                                    Text(meta.description, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !urlPreviewLoading && importUrlInput.isNotBlank(),
+                    onClick = {
+                        val existing = urlPreviewMeta
+                        if (existing != null) {
+                            showImportUrlDialog = false
+                            viewModel.createNoteFromUrl(existing, onOpenNote)
+                        } else {
+                            urlPreviewLoading = true
+                            urlPreviewError = null
+                            coroutineScope.launch {
+                                when (val res = viewModel.fetchUrlMetadata(importUrlInput)) {
+                                    is AppResult.Success -> {
+                                        urlPreviewMeta = res.data
+                                        showImportUrlDialog = false
+                                        viewModel.createNoteFromUrl(res.data, onOpenNote)
+                                    }
+                                    is AppResult.Error -> {
+                                        urlPreviewError = res.error.message
+                                    }
+                                }
+                                urlPreviewLoading = false
+                            }
+                        }
+                    },
+                ) { Text("Import Note") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportUrlDialog = false }) { Text("Cancel") }
             },
         )
     }
@@ -476,26 +622,66 @@ fun NotesFilterListScreen(
     val columns = if (isTabletExpanded) 2 else 1
     val trashedFolders = if (isTrashMode) state.trashedFolders else emptyList()
     val totalCount = notes.size + trashedFolders.size
+    val selectedInList = notes.filter { it.id in state.selectedNoteIds }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("$title ($totalCount)") },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Back")
+            if (!isTrashMode && selectedInList.isNotEmpty()) {
+                val allPinned = selectedInList.all { it.isPinned }
+                val allFavorited = selectedInList.all { it.isFavorite }
+                val allArchived = selectedInList.all { it.isArchived }
+                TopAppBar(
+                    title = { Text("${selectedInList.size} selected") },
+                    navigationIcon = {
+                        IconButton(onClick = viewModel::clearSelection) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear selection")
                         }
-                    }
-                },
-                actions = {
-                    if (isTrashMode && totalCount > 0) {
-                        TextButton(onClick = viewModel::emptyTrash) {
-                            Text("Empty Trash")
+                    },
+                    actions = {
+                        IconButton(onClick = { viewModel.bulkPin(!allPinned) }) {
+                            Icon(
+                                imageVector = if (allPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (allPinned) "Unpin selected" else "Pin selected",
+                                tint = if (allPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                    }
-                },
-            )
+                        IconButton(onClick = { viewModel.bulkFavorite(!allFavorited) }) {
+                            Icon(
+                                imageVector = if (allFavorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (allFavorited) "Remove from favorites" else "Add to favorites",
+                                tint = if (allFavorited) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(onClick = { viewModel.bulkArchive(!allArchived) }) {
+                            Icon(
+                                imageVector = if (allArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                contentDescription = if (allArchived) "Unarchive selected" else "Archive selected",
+                            )
+                        }
+                        IconButton(onClick = viewModel::bulkTrash) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Move selected to trash")
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("$title ($totalCount)") },
+                    navigationIcon = {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Back")
+                            }
+                        }
+                    },
+                    actions = {
+                        if (isTrashMode && totalCount > 0) {
+                            TextButton(onClick = viewModel::emptyTrash) {
+                                Text("Empty Trash")
+                            }
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         if (totalCount == 0) {
@@ -562,10 +748,21 @@ fun NotesFilterListScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         NotelyNoteCard(
                             note = note,
-                            isSelected = false,
+                            isSelected = !isTrashMode && note.id in state.selectedNoteIds,
                             folderName = note.folderId?.let { folderNames[it] },
                             tagNames = note.tagIds.mapNotNull { tagNames[it] },
-                            onClick = { onOpenNote(note.id) },
+                            onClick = {
+                                if (!isTrashMode && state.selectedNoteIds.isNotEmpty()) {
+                                    viewModel.toggleSelection(note.id)
+                                } else {
+                                    onOpenNote(note.id)
+                                }
+                            },
+                            onLongClick = {
+                                if (!isTrashMode) {
+                                    viewModel.toggleSelection(note.id)
+                                }
+                            },
                         )
                         if (isTrashMode) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

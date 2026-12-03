@@ -46,6 +46,12 @@ class BackupViewModel @Inject constructor(
     private val _recoverySecret = MutableStateFlow<String?>(null)
     private val _isBusy = MutableStateFlow(false)
     private val _statusMsg = MutableStateFlow<String?>(null)
+    @Volatile
+    private var pendingExportPassword: String = ""
+    @Volatile
+    private var pendingExportNoteIds: Set<String>? = null
+    @Volatile
+    private var pendingExportFolderId: String? = null
 
     val uiState: StateFlow<BackupUiState> = combine(
         securityRepo.observeSecurityStatus(),
@@ -71,6 +77,30 @@ class BackupViewModel @Inject constructor(
             statusMessage = arr[8] as String?,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BackupUiState())
+
+    fun prepareEncryptedBackupExport(
+        password: String,
+        selectedNoteIds: Set<String>? = null,
+        selectedFolderId: String? = null,
+    ) {
+        pendingExportPassword = password
+        pendingExportNoteIds = selectedNoteIds
+        pendingExportFolderId = selectedFolderId
+    }
+
+    fun exportPreparedEncryptedBackup(targetUriString: String, fallbackPassword: String = "") {
+        val effectivePassword = pendingExportPassword.ifBlank { fallbackPassword }
+        val noteIds = pendingExportNoteIds
+        val folderId = pendingExportFolderId
+        pendingExportPassword = ""
+        pendingExportNoteIds = null
+        pendingExportFolderId = null
+        if (effectivePassword.isBlank()) {
+            _statusMsg.value = "Backup password was missing; please re-enter password and try again."
+            return
+        }
+        exportEncryptedBackup(targetUriString, effectivePassword, noteIds, folderId)
+    }
 
     fun exportEncryptedBackup(
         targetUriString: String,

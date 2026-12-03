@@ -203,10 +203,10 @@ fun NotelyNavHost(
                 navController = navController,
                 startDestination = Routes.HOME,
                 modifier = Modifier.weight(1f).fillMaxSize(),
-                enterTransition = { fadeIn(tween(150)) + slideInHorizontally(tween(160)) { it / 14 } },
-                exitTransition = { fadeOut(tween(110)) },
-                popEnterTransition = { fadeIn(tween(140)) },
-                popExitTransition = { fadeOut(tween(120)) + slideOutHorizontally(tween(140)) { it / 14 } },
+                enterTransition = { fadeIn(tween(100)) },
+                exitTransition = { fadeOut(tween(80)) },
+                popEnterTransition = { fadeIn(tween(90)) },
+                popExitTransition = { fadeOut(tween(90)) },
             ) {
                 composable(Routes.HOME) {
                     HomeScreen(
@@ -450,6 +450,12 @@ fun NotelyNavHost(
                         viewModel = transVm,
                         onBack = { navController.popBackStack() },
                         onOpenLanguageManager = { navController.navigate(Routes.LANGUAGE_MANAGER) },
+                        onOpenNote = { noteId ->
+                            val popped = navController.popBackStack(Routes.NOTE_EDITOR, inclusive = false)
+                            if (!popped) {
+                                navController.navigate(Routes.editor(noteId = noteId))
+                            }
+                        },
                     )
                 }
 
@@ -590,6 +596,7 @@ fun NotelyNavHost(
 
                 composable(Routes.ABOUT) {
                     AboutApplicationScreen(
+                        viewModel = settingsViewModel,
                         onBack = { navController.popBackStack() },
                     )
                 }

@@ -13,6 +13,15 @@ android {
 
     defaultConfig {
         minSdk = 26
+        val developerUpiId = (
+            project.findProperty("notevoraDeveloperUpiId")?.toString()
+                ?: System.getenv("NOTEVORA_DEVELOPER_UPI_ID")
+                ?: ""
+            )
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "DEVELOPER_UPI_ID", "\"$developerUpiId\"")
     }
 
     compileOptions {
@@ -22,6 +31,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -30,6 +40,7 @@ dependencies {
     implementation(project(":domain"))
 
     implementation(libs.androidx.core.ktx)
+    api(libs.androidx.activity.compose)
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)
@@ -40,4 +51,5 @@ dependencies {
     api(libs.androidx.compose.foundation)
     api(libs.androidx.compose.animation)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
 }

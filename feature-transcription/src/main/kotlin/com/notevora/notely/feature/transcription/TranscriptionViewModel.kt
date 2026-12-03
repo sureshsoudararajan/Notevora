@@ -8,8 +8,12 @@ import com.notevora.notely.core.common.AppResult
 import com.notevora.notely.core.speech.SpeechTranscriptionCoordinator
 import com.notevora.notely.domain.model.AudioBookmark
 import com.notevora.notely.domain.model.AudioRecording
+import com.notevora.notely.domain.model.Note
+import com.notevora.notely.domain.model.NoteType
 import com.notevora.notely.domain.model.SpeechLanguageModel
 import com.notevora.notely.domain.model.TranscriptSegment
+import com.notevora.notely.domain.model.TranscriptionProgress
+import com.notevora.notely.domain.model.TranscriptionStatus
 import com.notevora.notely.domain.repository.NoteRepository
 import com.notevora.notely.domain.repository.VoiceAndSpeechRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -20,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class TranscriptionUiState(
@@ -29,6 +34,8 @@ data class TranscriptionUiState(
     val languages: List<SpeechLanguageModel> = emptyList(),
     val playback: AudioPlaybackState = AudioPlaybackState(),
     val isTranscribing: Boolean = false,
+    val transcriptionProgress: TranscriptionProgress? = null,
+    val hasInsertedIntoNote: Boolean = false,
     val systemOnDeviceAvailable: Boolean = false,
     val systemNetworkAvailable: Boolean = false,
 )
@@ -46,6 +53,7 @@ class TranscriptionViewModel @Inject constructor(
     private val _segments = MutableStateFlow<List<TranscriptSegment>>(emptyList())
     private val _bookmarks = MutableStateFlow<List<AudioBookmark>>(emptyList())
     private val _isTranscribing = MutableStateFlow(false)
+    private val _hasInsertedIntoNote = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -56,15 +64,24 @@ class TranscriptionViewModel @Inject constructor(
         voiceRepository.observeLanguageModels(),
         playerController.state,
         _isTranscribing,
+        voiceRepository.observeTranscriptionProgress(),
+        _hasInsertedIntoNote,
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
+        val rec = arr[0] as AudioRecording?
+        @Suppress("UNCHECKED_CAST")
+        val progressMap = arr[6] as Map<String, TranscriptionProgress>
+        val activeProgress = rec?.id?.let { progressMap[it] } ?: _recordingId.value?.let { progressMap[it] }
+        val localFlag = arr[5] as Boolean
         TranscriptionUiState(
-            recording = arr[0] as AudioRecording?,
+            recording = rec,
             segments = arr[1] as List<TranscriptSegment>,
             bookmarks = arr[2] as List<AudioBookmark>,
             languages = arr[3] as List<SpeechLanguageModel>,
             playback = arr[4] as AudioPlaybackState,
-            isTranscribing = arr[5] as Boolean,
+            isTranscribing = localFlag || activeProgress != null || rec?.transcriptionStatus == TranscriptionStatus.PROCESSING,
+            transcriptionProgress = activeProgress,
+            hasInsertedIntoNote = arr[7] as Boolean,
             systemOnDeviceAvailable = speechCoordinator.isSystemOnDeviceRecognizerAvailable(),
             systemNetworkAvailable = speechCoordinator.isSystemNetworkRecognizerAvailable(),
         )
@@ -83,6 +100,7 @@ class TranscriptionViewModel @Inject constructor(
     fun transcribe(languageCode: String) = viewModelScope.launch {
         val recId = _recordingId.value ?: return@launch
         _isTranscribing.value = true
+        _hasInsertedIntoNote.value = false
         when (val res = voiceRepository.transcribeRecording(recId, languageCode)) {
             is AppResult.Success -> _statusMessage.value = "Transcribed ${res.data.size} segment(s) offline"
             is AppResult.Error -> _statusMessage.value = res.error.message
@@ -91,22 +109,53 @@ class TranscriptionViewModel @Inject constructor(
     }
 
     fun updateSegmentText(segmentId: String, newText: String) = viewModelScope.launch {
+        _hasInsertedIntoNote.value = false
         voiceRepository.updateTranscriptSegmentText(segmentId, newText)
     }
 
-    fun saveTranscriptIntoNote() = viewModelScope.launch {
-        val rec = _recording.value ?: return@launch
+    fun saveTranscriptIntoNote(onSaved: ((String) -> Unit)? = null) = viewModelScope.launch {
+        val rec = _recording.value ?: run {
+            _statusMessage.value = "Recording details are still loading"
+            return@launch
+        }
         val segs = _segments.value
-        if (segs.isEmpty()) return@launch
-        val note = noteRepository.getNoteById(rec.noteId) ?: return@launch
+        if (segs.isEmpty()) {
+            _statusMessage.value = "Transcribe the recording first before inserting into a note"
+            return@launch
+        }
+        val targetNoteId = rec.noteId.ifBlank { UUID.randomUUID().toString() }
+        val existing = noteRepository.getNoteById(targetNoteId)
+        val now = System.currentTimeMillis()
         val transcriptBlock = segs.joinToString("\n") { it.text }
-        val updated = if (note.content.isBlank()) transcriptBlock else "${note.content}\n\n## Transcript (${rec.title})\n$transcriptBlock"
-        noteRepository.saveNote(
-            note.copy(content = updated, updatedAtMs = System.currentTimeMillis()),
-            recordRevision = true,
-            revisionSummary = "Saved voice transcript into note",
+        val baseNote = existing ?: Note(
+            id = targetNoteId,
+            title = rec.title.ifBlank { "Voice Transcript" },
+            content = "",
+            noteType = NoteType.VOICE,
+            createdAtMs = now,
+            updatedAtMs = now,
         )
-        _statusMessage.value = "Transcript saved into note"
+        val updated = if (baseNote.content.isBlank()) {
+            transcriptBlock
+        } else {
+            "${baseNote.content}\n\n## Transcript (${rec.title})\n$transcriptBlock"
+        }
+        when (
+            val saveRes = noteRepository.saveNote(
+                baseNote.copy(content = updated, updatedAtMs = now),
+                recordRevision = true,
+                revisionSummary = "Inserted voice transcript into note",
+            )
+        ) {
+            is AppResult.Success -> {
+                _hasInsertedIntoNote.value = true
+                _statusMessage.value = "Transcript inserted into note"
+                onSaved?.invoke(saveRes.data.id)
+            }
+            is AppResult.Error -> {
+                _statusMessage.value = saveRes.error.message
+            }
+        }
     }
 
     fun togglePlayOrLoad() {

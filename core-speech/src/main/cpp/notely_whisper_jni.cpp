@@ -9,6 +9,43 @@
 #define LOG_TAG "NotelyWhisperJNI"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+namespace {
+struct JniProgressBridge {
+    JavaVM *jvm = nullptr;
+    jobject callback = nullptr;
+    jmethodID onProgressMethod = nullptr;
+    int lastPercent = -1;
+};
+
+void onWhisperProgress(struct whisper_context * /* ctx */, struct whisper_state * /* state */, int progress, void *user_data) {
+    auto *bridge = static_cast<JniProgressBridge *>(user_data);
+    if (!bridge || !bridge->jvm || !bridge->callback || !bridge->onProgressMethod) return;
+    int clamped = std::max(0, std::min(100, progress));
+    if (clamped == bridge->lastPercent) return;
+    bridge->lastPercent = clamped;
+
+    JNIEnv *env = nullptr;
+    bool attached = false;
+    jint getRes = bridge->jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (getRes == JNI_EDETACHED) {
+        if (bridge->jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+            return;
+        }
+        attached = true;
+    } else if (getRes != JNI_OK) {
+        return;
+    }
+
+    env->CallVoidMethod(bridge->callback, bridge->onProgressMethod, static_cast<jint>(clamped));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    if (attached) {
+        bridge->jvm->DetachCurrentThread();
+    }
+}
+} // namespace
+
 extern "C" {
 
 JNIEXPORT jlong JNICALL
@@ -49,7 +86,8 @@ Java_com_notevora_notely_core_speech_WhisperNativeBridge_nativeTranscribeFloatPc
         jlong contextPtr,
         jfloatArray pcmData,
         jstring languageCode,
-        jint numThreads) {
+        jint numThreads,
+        jobject progressCallback) {
     auto *ctx = reinterpret_cast<struct whisper_context *>(contextPtr);
     if (!ctx || !pcmData) return nullptr;
 
@@ -78,7 +116,29 @@ Java_com_notevora_notely_core_speech_WhisperNativeBridge_nativeTranscribeFloatPc
     params.single_segment = false;
     params.language = langStr.c_str();
 
+    JniProgressBridge progressBridge;
+    jobject globalCb = nullptr;
+    if (progressCallback) {
+        JavaVM *jvm = nullptr;
+        if (env->GetJavaVM(&jvm) == JNI_OK && jvm) {
+            jclass cbCls = env->GetObjectClass(progressCallback);
+            jmethodID onProg = cbCls ? env->GetMethodID(cbCls, "onProgress", "(I)V") : nullptr;
+            if (cbCls) env->DeleteLocalRef(cbCls);
+            if (onProg) {
+                globalCb = env->NewGlobalRef(progressCallback);
+                progressBridge.jvm = jvm;
+                progressBridge.callback = globalCb;
+                progressBridge.onProgressMethod = onProg;
+                params.progress_callback = onWhisperProgress;
+                params.progress_callback_user_data = &progressBridge;
+            }
+        }
+    }
+
     int rc = whisper_full(ctx, params, samples.data(), static_cast<int>(samples.size()));
+    if (globalCb) {
+        env->DeleteGlobalRef(globalCb);
+    }
     if (rc != 0) {
         LOGE("whisper_full failed with code %d", rc);
         return nullptr;

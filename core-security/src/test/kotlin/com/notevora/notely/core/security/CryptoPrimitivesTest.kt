@@ -41,6 +41,22 @@ class CryptoPrimitivesTest {
         } catch (_: AEADBadTagException) {
             // expected
         }
+
+        // Empty strings (e.g. untitled note title or drawing note empty body) produce 12-byte IV + 16-byte GCM tag = 28 bytes
+        val emptyCipher = CryptoPrimitives.encryptStringBase64(key, "", aad = "notes:empty")
+        assertEquals("", CryptoPrimitives.decryptStringBase64(key, emptyCipher, aad = "notes:empty"))
+        try {
+            CryptoPrimitives.decryptStringBase64(key, emptyCipher, aad = "wrong-aad")
+            fail("Expected AEADBadTagException for empty string AAD mismatch")
+        } catch (_: AEADBadTagException) {
+            // expected
+        }
+        try {
+            CryptoPrimitives.decryptAesGcm(key, ByteArray(27))
+            fail("Expected IllegalArgumentException for truncated 27-byte payload")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.notevora.notely.feature.transcription
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,6 +91,7 @@ fun SynchronizedTranscriptScreen(
     viewModel: TranscriptionViewModel,
     onBack: () -> Unit,
     onOpenLanguageManager: () -> Unit,
+    onOpenNote: ((String) -> Unit)? = null,
 ) {
     LaunchedEffect(recordingId) {
         viewModel.bindRecording(recordingId)
@@ -107,6 +109,16 @@ fun SynchronizedTranscriptScreen(
     var searchText by remember { mutableStateOf("") }
     var editingSegment by remember { mutableStateOf<TranscriptSegment?>(null) }
     var editDraft by remember { mutableStateOf("") }
+    var showUnsavedExitDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedTranscriptWork = state.isTranscribing || (state.segments.isNotEmpty() && !state.hasInsertedIntoNote)
+    val requestExit: () -> Unit = {
+        if (hasUnsavedTranscriptWork) showUnsavedExitDialog = true else onBack()
+    }
+
+    BackHandler(enabled = hasUnsavedTranscriptWork) {
+        showUnsavedExitDialog = true
+    }
 
     val isThisPlaying = state.playback.recordingId == recordingId && state.playback.isPlaying
     val posMs = if (state.playback.recordingId == recordingId) state.playback.positionMs else 0L
@@ -150,7 +162,7 @@ fun SynchronizedTranscriptScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = requestExit) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -171,8 +183,8 @@ fun SynchronizedTranscriptScreen(
                     }) {
                         Icon(Icons.Outlined.Share, contentDescription = "Share transcript")
                     }
-                    IconButton(onClick = viewModel::saveTranscriptIntoNote) {
-                        Icon(Icons.Outlined.NoteAdd, contentDescription = "Save transcript into note")
+                    IconButton(onClick = { viewModel.saveTranscriptIntoNote() }) {
+                        Icon(Icons.Outlined.NoteAdd, contentDescription = "Insert transcript into note")
                     }
                 },
             )
@@ -211,10 +223,43 @@ fun SynchronizedTranscriptScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (state.isTranscribing) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                val prog = state.transcriptionProgress
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = prog?.stageLabel ?: "Transcribing audio offline…",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "${((prog?.fraction ?: 0f) * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (prog != null && prog.fraction > 0f) {
+                            LinearProgressIndicator(
+                                progress = { prog.fraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
             }
 
-            // Language & Regenerate controls
+            // Language & Regenerate & Insert Note controls
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -224,6 +269,17 @@ fun SynchronizedTranscriptScreen(
                     Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (state.segments.isEmpty()) "Transcribe Offline" else "Regenerate")
+                }
+                if (state.segments.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.saveTranscriptIntoNote(onSaved = onOpenNote)
+                        },
+                    ) {
+                        Icon(Icons.Outlined.NoteAdd, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Insert into Note")
+                    }
                 }
                 AssistChip(
                     onClick = onOpenLanguageManager,
@@ -360,6 +416,46 @@ fun SynchronizedTranscriptScreen(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editingSegment = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (showUnsavedExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedExitDialog = false },
+            title = { Text(if (state.isTranscribing) "Transcription Still Running" else "Note Not Saved Yet") },
+            text = {
+                Text(
+                    if (state.isTranscribing) {
+                        "Speech transcription is still in progress. Are you sure you want to leave before saving the transcript into your note?"
+                    } else {
+                        "Your generated transcript has not been inserted into the note yet. Save it into the note before leaving?"
+                    },
+                )
+            },
+            confirmButton = {
+                if (state.segments.isNotEmpty() && !state.isTranscribing) {
+                    TextButton(onClick = {
+                        showUnsavedExitDialog = false
+                        viewModel.saveTranscriptIntoNote { onBack() }
+                    }) { Text("Save & Leave") }
+                } else {
+                    TextButton(onClick = {
+                        showUnsavedExitDialog = false
+                        onBack()
+                    }) { Text("Leave Anyway") }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.segments.isNotEmpty() && !state.isTranscribing) {
+                        TextButton(onClick = {
+                            showUnsavedExitDialog = false
+                            onBack()
+                        }) { Text("Leave") }
+                    }
+                    TextButton(onClick = { showUnsavedExitDialog = false }) { Text("Stay") }
+                }
+            },
         )
     }
 }

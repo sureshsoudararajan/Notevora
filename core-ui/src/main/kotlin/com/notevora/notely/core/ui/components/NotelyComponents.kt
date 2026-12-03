@@ -1,5 +1,8 @@
 package com.notevora.notely.core.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -29,36 +32,51 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.common.Formatters
 import com.notevora.notely.core.ui.theme.NoteColorPalette
 import com.notevora.notely.domain.model.Note
+import java.nio.charset.StandardCharsets
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -386,4 +404,96 @@ fun NotelyErrorState(
             Button(onClick = onRetry) { Text("Retry") }
         }
     }
+}
+
+@Composable
+fun RecoverySecretSaveDialog(
+    secret: String,
+    title: String = "Save Your Recovery Secret",
+    description: String = "Screenshots are blocked for security. Save this recovery secret as a .txt file to your chosen folder or copy it safely offline before continuing.",
+    onConfirmedSaved: () -> Unit,
+    onDismissRequest: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var savedStatus by remember(secret) { mutableStateOf<String?>(null) }
+
+    val saveTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val payload = buildString {
+                    appendLine("NOTEVORA (NOTELY) - ENCRYPTED VAULT RECOVERY KEY")
+                    appendLine("Created: ${Formatters.formatDateTime(System.currentTimeMillis())}")
+                    appendLine()
+                    appendLine("Recovery Secret:")
+                    appendLine(secret)
+                    appendLine()
+                    appendLine("IMPORTANT:")
+                    appendLine("Store this file in a secure offline location (e.g. USB drive or password manager).")
+                    appendLine("Losing both your app PIN/password and this recovery secret makes encrypted data permanently unrecoverable.")
+                }
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
+                } ?: error("Unable to open chosen file location")
+                savedStatus = "Saved recovery key .txt file successfully!"
+            }.onFailure { err ->
+                savedStatus = "Save failed: ${err.message}"
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(description, style = MaterialTheme.typography.bodySmall)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Text(
+                        text = secret,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = {
+                            ExternalPickerLockGuard.markLaunchingPicker()
+                            saveTxtLauncher.launch("notevora_recovery_key.txt")
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.Download, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save .txt")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(secret))
+                            savedStatus = "Copied recovery secret to clipboard"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy")
+                    }
+                }
+                savedStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirmedSaved) {
+                Text("I Have Saved It Safely")
+            }
+        },
+    )
 }

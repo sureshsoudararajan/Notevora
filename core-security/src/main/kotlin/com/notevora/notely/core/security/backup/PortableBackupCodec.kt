@@ -110,6 +110,9 @@ object PortableBackupCodec {
             outerZip.putNextEntry(ZipEntry(PAYLOAD_ENTRY))
             outerZip.write(encryptedPayload)
             outerZip.closeEntry()
+
+            outerZip.finish()
+            outerZip.flush()
         }
         return manifest
     }

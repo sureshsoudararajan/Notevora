@@ -81,6 +81,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,7 +139,10 @@ fun OcrScannerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { galleryLauncher.launch(arrayOf("image/*")) }) {
+                    IconButton(onClick = {
+                        ExternalPickerLockGuard.markLaunchingPicker()
+                        galleryLauncher.launch(arrayOf("image/*"))
+                    }) {
                         Icon(Icons.Outlined.PhotoLibrary, contentDescription = "Import image")
                     }
                 },

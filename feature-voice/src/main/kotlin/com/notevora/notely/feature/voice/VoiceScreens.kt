@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -50,6 +51,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -77,8 +79,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.common.Formatters
 import com.notevora.notely.domain.model.RecordingStatus
+import com.notevora.notely.domain.model.TranscriptionStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,6 +108,21 @@ fun VoiceRecordingScreen(
     var permissionDeniedMsg by remember { mutableStateOf(false) }
     var renameId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var showUnsavedLeaveDialog by remember { mutableStateOf(false) }
+
+    val isRecordingActive = state.activeRecording.status == RecordingStatus.RECORDING ||
+        state.activeRecording.status == RecordingStatus.PAUSED
+    val isTranscribingActive = state.transcriptionProgress.isNotEmpty() ||
+        state.noteRecordings.any { it.transcriptionStatus == TranscriptionStatus.PROCESSING }
+    val shouldWarnOnLeave = isRecordingActive || isTranscribingActive
+
+    BackHandler(enabled = shouldWarnOnLeave) {
+        showUnsavedLeaveDialog = true
+    }
+
+    val attemptBack: () -> Unit = {
+        if (shouldWarnOnLeave) showUnsavedLeaveDialog = true else onBack()
+    }
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
@@ -150,12 +169,15 @@ fun VoiceRecordingScreen(
             TopAppBar(
                 title = { Text("Voice Recording") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = attemptBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }) {
+                    IconButton(onClick = {
+                        ExternalPickerLockGuard.markLaunchingPicker()
+                        audioPicker.launch(arrayOf("audio/*"))
+                    }) {
                         Icon(Icons.Outlined.AttachFile, contentDescription = "Attach audio file")
                     }
                 },
@@ -276,6 +298,28 @@ fun VoiceRecordingScreen(
                 }
             }
 
+            if (state.transcriptionProgress.isNotEmpty()) {
+                item {
+                    val activeProg = state.transcriptionProgress.values.first()
+                    val pct = (activeProg.fraction * 100).toInt().coerceIn(0, 100)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(activeProg.stageLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("$pct%", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+                            LinearProgressIndicator(
+                                progress = { activeProg.fraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 Text("Encrypted Recordings (${state.noteRecordings.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
@@ -301,6 +345,32 @@ fun VoiceRecordingScreen(
                             }
                             IconButton(onClick = { viewModel.deleteRecording(rec.id) }) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete recording")
+                            }
+                        }
+                        val recProg = state.transcriptionProgress[rec.id]
+                        if (recProg != null || rec.transcriptionStatus == TranscriptionStatus.PROCESSING) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        text = recProg?.stageLabel ?: "Processing transcription…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = "${((recProg?.fraction ?: 0f) * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                if (recProg != null && recProg.fraction > 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { recProg.fraction.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,6 +410,47 @@ fun VoiceRecordingScreen(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renameId = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (showUnsavedLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedLeaveDialog = false },
+            title = { Text("Your Note Is Not Saved") },
+            text = {
+                Text(
+                    if (isRecordingActive) {
+                        "Recording is still active. Save & encrypt your recording before leaving, or leave anyway?"
+                    } else {
+                        "Speech-to-text transcription is still running. Your transcript has not finished saving into the note. Are you sure you want to leave?"
+                    },
+                )
+            },
+            confirmButton = {
+                if (isRecordingActive) {
+                    TextButton(onClick = {
+                        showUnsavedLeaveDialog = false
+                        viewModel.stopRecording(selectedLang)
+                    }) { Text("Stop & Save") }
+                } else {
+                    TextButton(onClick = {
+                        showUnsavedLeaveDialog = false
+                        onBack()
+                    }) { Text("Leave") }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isRecordingActive) {
+                        TextButton(onClick = {
+                            showUnsavedLeaveDialog = false
+                            viewModel.stopRecording(selectedLang)
+                            onBack()
+                        }) { Text("Leave") }
+                    }
+                    TextButton(onClick = { showUnsavedLeaveDialog = false }) { Text("Stay") }
+                }
+            },
         )
     }
 }
@@ -422,7 +533,10 @@ fun AudioPlayerScreen(
                     IconButton(onClick = { showBookmarkDialog = true }) {
                         Icon(Icons.Outlined.BookmarkAdd, contentDescription = "Add bookmark")
                     }
-                    IconButton(onClick = { exportAudioLauncher.launch("${rec?.title ?: "recording"}.wav") }) {
+                    IconButton(onClick = {
+                        ExternalPickerLockGuard.markLaunchingPicker()
+                        exportAudioLauncher.launch("${rec?.title ?: "recording"}.wav")
+                    }) {
                         Icon(Icons.Outlined.Download, contentDescription = "Export audio")
                     }
                 },

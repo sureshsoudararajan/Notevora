@@ -1,15 +1,77 @@
-*.iml
-.gradle
+# Built application files
+*.apk
+*.ap_
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+release/
+dist/
+app/release/
+
+# Gradle / Kotlin compiler caches
+.gradle/
+.kotlin/
+build/
+*/build/
+*/*/build/
+
+# Local configuration file (sdk path, etc)
 /local.properties
+local.properties
+
+# Proguard / R8 artifacts
+proguard/
+
+# Log Files & Crash/Profile dumps
+*.log
+*.hprof
+*.profraw
+
+# Android Studio / IntelliJ
+*.iml
 /.idea/
-.DS_Store
-/build
-*/build
+.idea/
+misc.xml
+deploymentTargetSelector.xml
+*.ipr
+*.iws
+.navigation/
 /captures
-.externalNativeBuild
-.cxx
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Patch & backup files
+*.orig
+*.rej
+*~
+
+# Keystore / signing secrets (NEVER commit)
 *.jks
 *.keystore
+*.p12
+*.pem
+*.mobileprovision
+signing.properties
 keystore.properties
-release/
+*-base64.txt
+notevora-release*
+
+# Native build artifacts
 core-speech/src/main/cpp/whisper.cpp/build/
+*.o
+*.so
+*.a
+
+# OS-specific files
+.DS_Store
+Thumbs.db

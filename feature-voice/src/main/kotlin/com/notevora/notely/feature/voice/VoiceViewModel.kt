@@ -19,12 +19,16 @@ import com.notevora.notely.domain.model.Note
 import com.notevora.notely.domain.model.NoteType
 import com.notevora.notely.domain.model.SpeechLanguageModel
 import com.notevora.notely.domain.model.TranscriptSegment
+import com.notevora.notely.domain.model.TranscriptionProgress
 import com.notevora.notely.domain.repository.NoteRepository
 import com.notevora.notely.domain.repository.PreferencesRepository
 import com.notevora.notely.domain.repository.VoiceAndSpeechRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +49,7 @@ data class VoiceUiState(
     val segments: List<TranscriptSegment> = emptyList(),
     val languages: List<SpeechLanguageModel> = emptyList(),
     val appSettings: AppSettings = AppSettings(),
+    val transcriptionProgress: Map<String, TranscriptionProgress> = emptyMap(),
 )
 
 @HiltViewModel
@@ -58,6 +63,7 @@ class VoiceViewModel @Inject constructor(
     private val vaultCryptoManager: VaultCryptoManager,
 ) : ViewModel() {
 
+    private val appWorkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _noteId = MutableStateFlow<String?>(null)
     private val _recordingId = MutableStateFlow<String?>(null)
     private val _noteRecordings = MutableStateFlow<List<AudioRecording>>(emptyList())
@@ -76,6 +82,7 @@ class VoiceViewModel @Inject constructor(
         _segments,
         voiceRepository.observeLanguageModels(),
         preferencesRepository.observeAppSettings(),
+        voiceRepository.observeTranscriptionProgress(),
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         VoiceUiState(
@@ -87,6 +94,7 @@ class VoiceViewModel @Inject constructor(
             segments = arr[5] as List<TranscriptSegment>,
             languages = arr[6] as List<SpeechLanguageModel>,
             appSettings = arr[7] as AppSettings,
+            transcriptionProgress = arr[8] as Map<String, TranscriptionProgress>,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VoiceUiState())
 
@@ -167,12 +175,16 @@ class VoiceViewModel @Inject constructor(
             val langModel = uiState.value.languages.firstOrNull { it.code == selectedLanguageCode }
             if (langModel?.status == com.notevora.notely.domain.model.ModelDownloadStatus.DOWNLOADED) {
                 _statusMessage.value = "Transcribing offline with Whisper…"
-                val res = voiceRepository.transcribeRecording(rec.id, selectedLanguageCode)
-                if (res is AppResult.Error) {
-                    _statusMessage.value = res.error.message
-                } else if (res is AppResult.Success) {
-                    appendTranscriptToNote(rec.noteId, res.data)
-                    _statusMessage.value = "Offline transcription completed (${res.data.size} segments)"
+                appWorkScope.launch {
+                    val res = voiceRepository.transcribeRecording(rec.id, selectedLanguageCode)
+                    if (res is AppResult.Error) {
+                        _statusMessage.value = res.error.message
+                    } else if (res is AppResult.Success) {
+                        withContext(NonCancellable) {
+                            appendTranscriptToNote(rec.noteId, res.data)
+                        }
+                        _statusMessage.value = "Offline transcription completed (${res.data.size} segments)"
+                    }
                 }
             } else {
                 _statusMessage.value = "Recording saved. Download ${langModel?.displayName ?: selectedLanguageCode.uppercase()} model in Speech Language Manager to transcribe offline."

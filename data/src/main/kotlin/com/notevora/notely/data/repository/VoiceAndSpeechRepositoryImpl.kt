@@ -19,6 +19,7 @@ import com.notevora.notely.domain.model.ModelDownloadStatus
 import com.notevora.notely.domain.model.SpeechLanguageModel
 import com.notevora.notely.domain.model.TranscriptSegment
 import com.notevora.notely.domain.model.TranscriptionEngineType
+import com.notevora.notely.domain.model.TranscriptionProgress
 import com.notevora.notely.domain.model.TranscriptionStatus
 import com.notevora.notely.domain.repository.VoiceAndSpeechRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,9 +29,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -50,6 +54,10 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
+    private val _transcriptionProgress = MutableStateFlow<Map<String, TranscriptionProgress>>(emptyMap())
+
+    override fun observeTranscriptionProgress(): Flow<Map<String, TranscriptionProgress>> =
+        _transcriptionProgress.asStateFlow()
 
     init {
         scope.launch {
@@ -180,6 +188,9 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
                     updatedAtMs = System.currentTimeMillis(),
                 ),
             )
+            _transcriptionProgress.update {
+                it + (recordingId to TranscriptionProgress(recordingId, 0.02f, "Starting transcription…"))
+            }
 
             try {
                 seedDefaultLanguageModelsIfNeeded()
@@ -193,6 +204,11 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
                     encryptedAudioFile = encryptedAudioFile,
                     model = model,
                     languageCode = languageCode,
+                    onProgress = { frac, label ->
+                        _transcriptionProgress.update {
+                            it + (recordingId to TranscriptionProgress(recordingId, frac, label))
+                        }
+                    },
                 )
 
                 withContext(NonCancellable) {
@@ -221,6 +237,8 @@ class VoiceAndSpeechRepositoryImpl @Inject constructor(
                     )
                 }
                 AppResult.Error(AppError.UnknownError(t.message ?: "Transcription failed", t))
+            } finally {
+                _transcriptionProgress.update { it - recordingId }
             }
         }.await()
     }

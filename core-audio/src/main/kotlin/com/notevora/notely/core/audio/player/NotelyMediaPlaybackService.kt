@@ -54,9 +54,14 @@ class NotelyMediaPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val audioDir = File(filesDir, "vault_audio")
+        val attachmentsDir = File(filesDir, "vault_attachments")
         val dataSourceFactory = EncryptedAudioDataSource.Factory(vaultCryptoManager) { uri ->
             val fileName = uri.lastPathSegment ?: uri.toString()
-            File(audioDir, fileName)
+            if (uri.host == "vault_attachments") {
+                File(attachmentsDir, fileName)
+            } else {
+                File(audioDir, fileName)
+            }
         }
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -165,6 +170,7 @@ class AudioPlayerController @Inject constructor(
         title: String,
         knownDurationMs: Long,
         hideSensitiveMetadata: Boolean = true,
+        vaultFolder: String = "vault_audio",
     ) {
         ensureController { ctrl ->
             val currentId = _state.value.recordingId
@@ -172,7 +178,7 @@ class AudioPlayerController @Inject constructor(
                 if (!ctrl.isPlaying) ctrl.play()
                 return@ensureController
             }
-            val uri = Uri.parse("notely://vault_audio/$encryptedFileName")
+            val uri = Uri.parse("notely://$vaultFolder/$encryptedFileName")
             val displayTitle = if (hideSensitiveMetadata) "Encrypted Voice Note" else title
             val item = MediaItem.Builder()
                 .setMediaId(recordingId)
@@ -196,6 +202,27 @@ class AudioPlayerController @Inject constructor(
                 speed = _state.value.speed,
             )
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun buildEncryptedVideoPlayer(
+        encryptedFileName: String,
+        vaultCryptoManager: VaultCryptoManager,
+    ): ExoPlayer {
+        val attachmentsDir = File(context.filesDir, "vault_attachments")
+        val audioDir = File(context.filesDir, "vault_audio")
+        val factory = EncryptedAudioDataSource.Factory(vaultCryptoManager) { uri ->
+            val name = uri.lastPathSegment ?: uri.toString()
+            if (uri.host == "vault_attachments") File(attachmentsDir, name) else File(audioDir, name)
+        }
+        return ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(Uri.parse("notely://vault_attachments/$encryptedFileName")))
+                prepare()
+                playWhenReady = true
+            }
     }
 
     fun togglePlayPause() {

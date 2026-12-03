@@ -26,15 +26,26 @@ android {
         applicationId = "com.notevora.notely"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        if (keystorePropsFile.exists()) {
-            create("release") {
+        create("release") {
+            val envPath = System.getenv("RELEASE_KEYSTORE_PATH")
+            val envStorePass = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+            val envAlias = System.getenv("RELEASE_KEY_ALIAS")
+            val envKeyPass = System.getenv("RELEASE_KEY_PASSWORD")
+            if (!envPath.isNullOrBlank() && file(envPath).exists() &&
+                !envStorePass.isNullOrBlank() && !envAlias.isNullOrBlank() && !envKeyPass.isNullOrBlank()
+            ) {
+                storeFile = file(envPath)
+                storePassword = envStorePass
+                keyAlias = envAlias
+                keyPassword = envKeyPass
+            } else if (keystorePropsFile.exists()) {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
@@ -51,12 +62,30 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (keystorePropsFile.exists()) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfigs.findByName("release")?.takeIf { it.storeFile != null }?.let {
+                signingConfig = it
             }
+        }
+        create("releaseLike") {
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
         debug {
             applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
         }
     }
 

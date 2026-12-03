@@ -32,11 +32,13 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.common.Formatters
 import com.notevora.notely.core.ui.components.NotelyEmptyState
 import com.notevora.notely.core.ui.components.NotelyNoteCard
@@ -106,6 +109,13 @@ fun CalendarViewScreen(
                     }
                 },
             )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { viewModel.createNoteForDayKey(selectedDayKey, onOpenNote) },
+            ) {
+                Icon(Icons.Outlined.EditNote, contentDescription = "Create note for $selectedDayKey")
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -183,11 +193,22 @@ fun CalendarViewScreen(
 
             val dayNotes = notesByDay[selectedDayKey].orEmpty()
             item {
-                Text("Notes on $selectedDayKey (${dayNotes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Notes on $selectedDayKey (${dayNotes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    FilledTonalButton(onClick = { viewModel.createNoteForDayKey(selectedDayKey, onOpenNote) }) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Create Note")
+                    }
+                }
             }
             if (dayNotes.isEmpty()) {
                 item {
-                    Text("No notes edited on this day.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No notes on this date. Tap Create Note to add one.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 items(dayNotes, key = { it.id }) { note ->
@@ -424,7 +445,10 @@ fun AttachmentsScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
+            FloatingActionButton(onClick = {
+                ExternalPickerLockGuard.markLaunchingPicker()
+                importLauncher.launch(arrayOf("*/*"))
+            }) {
                 Icon(Icons.Outlined.Add, contentDescription = "Attach file")
             }
         },
@@ -435,7 +459,10 @@ fun AttachmentsScreen(
                 title = "No encrypted attachments",
                 subtitle = "Import images, PDFs, documents, or audio files via Storage Access Framework. All files are encrypted with AES-256-GCM.",
                 actionLabel = "Import File",
-                onAction = { importLauncher.launch(arrayOf("*/*")) },
+                onAction = {
+                    ExternalPickerLockGuard.markLaunchingPicker()
+                    importLauncher.launch(arrayOf("*/*"))
+                },
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -468,6 +495,7 @@ fun AttachmentsScreen(
                             }
                             IconButton(onClick = {
                                 pendingExportId = item.id
+                                ExternalPickerLockGuard.markLaunchingPicker()
                                 exportLauncher.launch(item.displayName)
                             }) {
                                 Icon(Icons.Outlined.Download, contentDescription = "Export attachment")

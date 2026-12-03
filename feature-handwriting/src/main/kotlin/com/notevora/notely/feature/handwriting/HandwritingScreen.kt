@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -49,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -65,8 +68,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.ui.components.InteractiveColorPicker
 import com.notevora.notely.domain.model.DrawingStroke
 import com.notevora.notely.domain.model.DrawingTool
@@ -105,6 +110,12 @@ fun HandwritingDrawingScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.saveToVault(showNotice = false)
+        }
+    }
+
     val currentPage = state.pages.getOrNull(state.currentPageIndex)
 
     Scaffold(
@@ -135,10 +146,16 @@ fun HandwritingDrawingScreen(
                     IconButton(onClick = viewModel::clearCurrentPage) {
                         Icon(Icons.Outlined.CleaningServices, contentDescription = "Clear page")
                     }
-                    IconButton(onClick = { pngLauncher.launch("${state.title}.png") }) {
+                    IconButton(onClick = {
+                        ExternalPickerLockGuard.markLaunchingPicker()
+                        pngLauncher.launch("${state.title}.png")
+                    }) {
                         Icon(Icons.Outlined.Image, contentDescription = "Export PNG")
                     }
-                    IconButton(onClick = { pdfLauncher.launch("${state.title}.pdf") }) {
+                    IconButton(onClick = {
+                        ExternalPickerLockGuard.markLaunchingPicker()
+                        pdfLauncher.launch("${state.title}.pdf")
+                    }) {
                         Icon(Icons.Outlined.PictureAsPdf, contentDescription = "Export PDF")
                     }
                     IconButton(onClick = { viewModel.saveToVault(showNotice = true) }) {
@@ -181,10 +198,16 @@ fun HandwritingDrawingScreen(
                             label = { Text("Eraser") },
                         )
                         FilterChip(
-                            selected = state.stylusOnlyPalmRejection,
-                            onClick = viewModel::toggleStylusPalmRejection,
+                            selected = state.palmRejectionEnabled,
+                            onClick = viewModel::togglePalmRejection,
                             leadingIcon = { Icon(Icons.Outlined.Gesture, null, Modifier.size(16.dp)) },
-                            label = { Text("Stylus Palm Reject") },
+                            label = { Text("Palm Reject") },
+                        )
+                        FilterChip(
+                            selected = state.stylusOnlyMode,
+                            onClick = viewModel::toggleStylusOnlyMode,
+                            leadingIcon = { Icon(Icons.Outlined.Draw, null, Modifier.size(16.dp)) },
+                            label = { Text("Stylus Only") },
                         )
                     }
 
@@ -248,62 +271,104 @@ fun HandwritingDrawingScreen(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { viewModel.updateCanvasSize(it.width, it.height) }
                     .pointerInput(
                         state.selectedTool,
                         state.selectedColorArgb,
                         state.strokeWidth,
-                        state.stylusOnlyPalmRejection,
+                        state.palmRejectionEnabled,
+                        state.stylusOnlyMode,
                         state.currentPageIndex,
                     ) {
                         awaitPointerEventScope {
                             var activePointerId: Long? = null
+                            var activePointerType: PointerType? = null
+                            var lastStylusUptimeMs = 0L
+
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val primary = event.changes.firstOrNull { ch ->
-                                    if (state.stylusOnlyPalmRejection) {
-                                        ch.type == PointerType.Stylus
-                                    } else {
-                                        ch.type == PointerType.Stylus || ch.type == PointerType.Touch || ch.type == PointerType.Mouse
+                                val nowMs = event.changes.firstOrNull()?.uptimeMillis ?: 0L
+                                val stylusInEvent = event.changes.any {
+                                    it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                                }
+                                if (stylusInEvent) {
+                                    lastStylusUptimeMs = nowMs
+                                }
+                                val stylusRecentlyActive = stylusInEvent || (lastStylusUptimeMs > 0L && (nowMs - lastStylusUptimeMs) < 1200L)
+                                val touchCount = event.changes.count { it.type == PointerType.Touch && it.pressed }
+
+                                fun isPointerAllowed(type: PointerType): Boolean {
+                                    val isStylusOrMouse = type == PointerType.Stylus || type == PointerType.Eraser || type == PointerType.Mouse
+                                    if (state.stylusOnlyMode) return isStylusOrMouse
+                                    if (state.palmRejectionEnabled) {
+                                        if (isStylusOrMouse) return true
+                                        // Reject finger/palm touch while hardware stylus is active or multi-finger palm rest occurs
+                                        if (stylusRecentlyActive || touchCount > 1) return false
+                                        return type == PointerType.Touch
                                     }
-                                } ?: continue
+                                    return isStylusOrMouse || type == PointerType.Touch
+                                }
 
-                                // Reject multi-finger palm contact when stylus is active
-                                val hasStylus = event.changes.any { it.type == PointerType.Stylus }
-                                if (hasStylus && primary.type != PointerType.Stylus) continue
-
-                                if (primary.pressed && activePointerId == null) {
-                                    activePointerId = primary.id.value
-                                    activePoints.clear()
-                                    activePoints.add(StrokePoint(primary.position.x, primary.position.y, primary.pressure))
-                                    primary.consume()
-                                } else if (primary.pressed && activePointerId == primary.id.value) {
-                                    activePoints.add(StrokePoint(primary.position.x, primary.position.y, primary.pressure))
-                                    primary.consume()
-                                } else if (!primary.pressed && activePointerId == primary.id.value) {
-                                    activePointerId = null
-                                    if (activePoints.isNotEmpty()) {
-                                        val alpha = when (state.selectedTool) {
-                                            DrawingTool.HIGHLIGHTER -> 0.35f
-                                            DrawingTool.PENCIL -> 0.72f
-                                            else -> 1.0f
-                                        }
-                                        val width = when (state.selectedTool) {
-                                            DrawingTool.HIGHLIGHTER -> state.strokeWidth * 2.4f
-                                            DrawingTool.ERASER -> state.strokeWidth * 2.2f
-                                            else -> state.strokeWidth
-                                        }
-                                        viewModel.addStroke(
-                                            DrawingStroke(
-                                                id = UUID.randomUUID().toString(),
-                                                tool = state.selectedTool,
-                                                colorArgb = state.selectedColorArgb,
-                                                strokeWidth = width,
-                                                alpha = alpha,
-                                                points = activePoints.toList(),
-                                            ),
-                                        )
+                                // If tracking an active stroke, check its state first so lift-off never gets lost
+                                val tracked = activePointerId?.let { id -> event.changes.firstOrNull { it.id.value == id } }
+                                if (tracked != null) {
+                                    // If a palm stroke just started <120ms before stylus took over, drop the palm stroke
+                                    if (state.palmRejectionEnabled &&
+                                        activePointerType == PointerType.Touch &&
+                                        (stylusInEvent || touchCount > 1) &&
+                                        activePoints.size <= 6
+                                    ) {
+                                        activePointerId = null
+                                        activePointerType = null
                                         activePoints.clear()
+                                        tracked.consume()
+                                        continue
                                     }
+
+                                    if (tracked.pressed) {
+                                        activePoints.add(StrokePoint(tracked.position.x, tracked.position.y, tracked.pressure))
+                                        tracked.consume()
+                                    } else {
+                                        activePointerId = null
+                                        activePointerType = null
+                                        if (activePoints.isNotEmpty()) {
+                                            val effectiveTool = if (tracked.type == PointerType.Eraser) DrawingTool.ERASER else state.selectedTool
+                                            val alpha = when (effectiveTool) {
+                                                DrawingTool.HIGHLIGHTER -> 0.35f
+                                                DrawingTool.PENCIL -> 0.72f
+                                                else -> 1.0f
+                                            }
+                                            val width = when (effectiveTool) {
+                                                DrawingTool.HIGHLIGHTER -> state.strokeWidth * 2.4f
+                                                DrawingTool.ERASER -> state.strokeWidth * 2.2f
+                                                else -> state.strokeWidth
+                                            }
+                                            viewModel.addStroke(
+                                                DrawingStroke(
+                                                    id = UUID.randomUUID().toString(),
+                                                    tool = effectiveTool,
+                                                    colorArgb = state.selectedColorArgb,
+                                                    strokeWidth = width,
+                                                    alpha = alpha,
+                                                    points = activePoints.toList(),
+                                                ),
+                                            )
+                                            activePoints.clear()
+                                        }
+                                        tracked.consume()
+                                    }
+                                    continue
+                                }
+
+                                val candidate = event.changes.firstOrNull { ch ->
+                                    ch.pressed && isPointerAllowed(ch.type)
+                                }
+                                if (candidate != null) {
+                                    activePointerId = candidate.id.value
+                                    activePointerType = candidate.type
+                                    activePoints.clear()
+                                    activePoints.add(StrokePoint(candidate.position.x, candidate.position.y, candidate.pressure))
+                                    candidate.consume()
                                 }
                             }
                         }
@@ -334,6 +399,24 @@ fun HandwritingDrawingScreen(
                             points = activePoints,
                         ),
                         bgColor,
+                    )
+                }
+            }
+
+            if (state.stylusOnlyMode) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+                        .clickable { viewModel.toggleStylusOnlyMode() },
+                ) {
+                    Text(
+                        text = "Stylus-Only Mode active · Finger touch ignored (tap to allow touch)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }

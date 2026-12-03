@@ -23,6 +23,10 @@ object RecoverySecretCodec {
         val cleaned = input.uppercase().filter { it in ALPHABET }
         val decoded = decodeBase32(cleaned) ?: return null
         if (decoded.size != 34) return null
+        if (encodeBase32(decoded) != cleaned) {
+            CryptoPrimitives.zeroize(decoded)
+            return null
+        }
         val entropy = decoded.copyOfRange(0, 32)
         val expectedCheck = MessageDigest.getInstance("SHA-256").digest(entropy)
         val valid = expectedCheck[0] == decoded[32] && expectedCheck[1] == decoded[33]

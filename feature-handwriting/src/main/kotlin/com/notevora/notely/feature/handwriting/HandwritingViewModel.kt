@@ -19,12 +19,17 @@ import com.notevora.notely.domain.repository.DrawingOcrAttachmentRepository
 import com.notevora.notely.domain.repository.NoteRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
@@ -38,7 +43,10 @@ data class HandwritingUiState(
     val selectedTool: DrawingTool = DrawingTool.PEN,
     val selectedColorArgb: Long = 0xFF1E1E1E,
     val strokeWidth: Float = 8f,
-    val stylusOnlyPalmRejection: Boolean = false,
+    val palmRejectionEnabled: Boolean = true,
+    val stylusOnlyMode: Boolean = false,
+    val canvasWidthPx: Int = 1080,
+    val canvasHeightPx: Int = 1920,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val statusMessage: String? = null,
@@ -54,6 +62,8 @@ class HandwritingViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HandwritingUiState())
     val uiState: StateFlow<HandwritingUiState> = _uiState.asStateFlow()
 
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveMutex = Mutex()
     private val redoStacksByPage = mutableMapOf<Int, ArrayDeque<DrawingStroke>>()
     private var loadedKey: String? = null
 
@@ -62,42 +72,51 @@ class HandwritingViewModel @Inject constructor(
         if (loadedKey == key) return
         loadedKey = key
 
+        val now = System.currentTimeMillis()
+        val initialNoteId = noteId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val initialDrawingId = drawingId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val defaultTitle = "Drawing ${Formatters.formatDateShort(now)}"
+        _uiState.update { cur ->
+            cur.copy(
+                drawingId = cur.drawingId.ifBlank { initialDrawingId },
+                noteId = cur.noteId.ifBlank { initialNoteId },
+                title = if (cur.title == "Handwriting Note") defaultTitle else cur.title,
+            )
+        }
+
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val resolvedNoteId = if (noteId.isNullOrBlank()) {
-                val id = UUID.randomUUID().toString()
-                noteRepository.saveNote(
-                    Note(
-                        id = id,
-                        title = "Sketch · ${Formatters.formatDateShort(now)}",
-                        content = "",
-                        noteType = NoteType.DRAWING,
-                        createdAtMs = now,
-                        updatedAtMs = now,
-                    ),
-                    recordRevision = false,
-                )
-                id
-            } else {
-                noteId
+            if (noteId.isNullOrBlank()) {
+                withContext(NonCancellable) {
+                    saveMutex.withLock {
+                        if (noteRepository.getNoteById(initialNoteId) == null) {
+                            noteRepository.saveNote(
+                                Note(
+                                    id = initialNoteId,
+                                    title = "Sketch · ${Formatters.formatDateShort(now)}",
+                                    content = "",
+                                    noteType = NoteType.DRAWING,
+                                    createdAtMs = now,
+                                    updatedAtMs = now,
+                                ),
+                                recordRevision = false,
+                            )
+                        }
+                    }
+                }
             }
 
             val existing = drawingId?.let { mediaRepository.getDrawingById(it) }
             if (existing != null) {
-                _uiState.value = HandwritingUiState(
-                    drawingId = existing.id,
-                    noteId = existing.noteId,
-                    title = existing.title,
-                    pages = existing.pages.ifEmpty { listOf(DrawingPage(UUID.randomUUID().toString(), 0)) },
-                    currentPageIndex = 0,
-                    canUndo = existing.pages.firstOrNull()?.strokes?.isNotEmpty() == true,
-                )
-            } else {
-                _uiState.value = HandwritingUiState(
-                    drawingId = UUID.randomUUID().toString(),
-                    noteId = resolvedNoteId,
-                    title = "Drawing ${Formatters.formatDateShort(now)}",
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        drawingId = existing.id,
+                        noteId = existing.noteId,
+                        title = existing.title,
+                        pages = existing.pages.ifEmpty { listOf(DrawingPage(UUID.randomUUID().toString(), 0)) },
+                        currentPageIndex = 0,
+                        canUndo = existing.pages.firstOrNull()?.strokes?.isNotEmpty() == true,
+                    )
+                }
             }
         }
     }
@@ -105,7 +124,33 @@ class HandwritingViewModel @Inject constructor(
     fun selectTool(tool: DrawingTool) = _uiState.update { it.copy(selectedTool = tool) }
     fun selectColor(argb: Long) = _uiState.update { it.copy(selectedColorArgb = argb) }
     fun selectStrokeWidth(width: Float) = _uiState.update { it.copy(strokeWidth = width) }
-    fun toggleStylusPalmRejection() = _uiState.update { it.copy(stylusOnlyPalmRejection = !it.stylusOnlyPalmRejection) }
+    fun togglePalmRejection() {
+        _uiState.update {
+            val next = !it.palmRejectionEnabled
+            it.copy(
+                palmRejectionEnabled = next,
+                stylusOnlyMode = if (!next) false else it.stylusOnlyMode,
+                statusMessage = if (next) "Smart Palm Rejection enabled (palms & multi-touch blocked)" else "Palm Rejection disabled",
+            )
+        }
+    }
+
+    fun toggleStylusOnlyMode() {
+        _uiState.update {
+            val next = !it.stylusOnlyMode
+            it.copy(
+                stylusOnlyMode = next,
+                palmRejectionEnabled = if (next) true else it.palmRejectionEnabled,
+                statusMessage = if (next) "Stylus-Only mode ON (finger touch disabled)" else "Finger & stylus drawing enabled",
+            )
+        }
+    }
+
+    fun updateCanvasSize(widthPx: Int, heightPx: Int) {
+        if (widthPx <= 0 || heightPx <= 0) return
+        _uiState.update { it.copy(canvasWidthPx = widthPx, canvasHeightPx = heightPx) }
+    }
+
     fun updateTitle(title: String) = _uiState.update { it.copy(title = title) }
 
     fun addStroke(stroke: DrawingStroke) {
@@ -200,84 +245,232 @@ class HandwritingViewModel @Inject constructor(
         }
     }
 
-    fun saveToVault(showNotice: Boolean = false) = viewModelScope.launch {
+    fun saveToVault(showNotice: Boolean = false) = saveScope.launch {
         val s = _uiState.value
-        if (s.drawingId.isBlank() || s.noteId.isBlank()) return@launch
+        val noteId = s.noteId.ifBlank { UUID.randomUUID().toString() }
+        val drawingId = s.drawingId.ifBlank { UUID.randomUUID().toString() }
+        if (s.noteId.isBlank() || s.drawingId.isBlank()) {
+            _uiState.update { it.copy(noteId = noteId, drawingId = drawingId) }
+        }
         val now = System.currentTimeMillis()
-        mediaRepository.saveDrawing(
-            DrawingDocument(
-                id = s.drawingId,
-                noteId = s.noteId,
-                title = s.title.ifBlank { "Drawing" },
-                pages = s.pages,
-                createdAtMs = now,
-                updatedAtMs = now,
-            ),
-        )
-        if (showNotice) {
-            _uiState.update { it.copy(statusMessage = "Encrypted drawing saved into note") }
+        withContext(NonCancellable) {
+            saveMutex.withLock {
+                val parentNote = noteRepository.getNoteById(noteId)
+                if (parentNote == null) {
+                    noteRepository.saveNote(
+                        Note(
+                            id = noteId,
+                            title = "Sketch · ${Formatters.formatDateShort(now)}",
+                            content = "",
+                            noteType = NoteType.DRAWING,
+                            createdAtMs = now,
+                            updatedAtMs = now,
+                        ),
+                        recordRevision = false,
+                    )
+                } else {
+                    noteRepository.saveNote(
+                        parentNote.copy(updatedAtMs = now),
+                        recordRevision = false,
+                    )
+                }
+                val saveRes = mediaRepository.saveDrawing(
+                    DrawingDocument(
+                        id = drawingId,
+                        noteId = noteId,
+                        title = s.title.ifBlank { "Drawing" },
+                        pages = s.pages,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                    ),
+                )
+                if (showNotice) {
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = if (saveRes is com.notevora.notely.core.common.AppResult.Success) {
+                                "Encrypted drawing saved into note"
+                            } else {
+                                (saveRes as com.notevora.notely.core.common.AppResult.Error).error.message
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 
-    fun exportAsPng(targetUriString: String, widthPx: Int = 1080, heightPx: Int = 1440) = viewModelScope.launch(Dispatchers.IO) {
-        val page = _uiState.value.pages.getOrNull(_uiState.value.currentPageIndex) ?: return@launch
+    fun exportAsPng(targetUriString: String) = viewModelScope.launch(Dispatchers.IO) {
+        val state = _uiState.value
+        val pages = state.pages
+        if (pages.isEmpty()) return@launch
         runCatching {
-            val bmp = renderPageBitmap(page, widthPx, heightPx)
-            context.contentResolver.openOutputStream(Uri.parse(targetUriString))?.use { out ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            } ?: error("Cannot open destination URI")
-            bmp.recycle()
-            _uiState.update { it.copy(statusMessage = "Exported PNG drawing") }
+            val bitmaps = pages.map { page ->
+                renderPageBitmap(page, state.canvasWidthPx, state.canvasHeightPx)
+            }
+            val combined = if (bitmaps.size == 1) {
+                bitmaps.first()
+            } else {
+                combinePageBitmapsVertically(bitmaps)
+            }
+            try {
+                context.contentResolver.openOutputStream(Uri.parse(targetUriString))?.use { out ->
+                    combined.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } ?: error("Cannot open destination URI")
+            } finally {
+                bitmaps.forEach { if (!it.isRecycled && it !== combined) it.recycle() }
+                if (!combined.isRecycled) combined.recycle()
+            }
+            _uiState.update {
+                it.copy(statusMessage = "Exported ${pages.size}-page full PNG drawing")
+            }
         }.onFailure { err ->
             _uiState.update { it.copy(statusMessage = err.message ?: "PNG export failed") }
         }
     }
 
-    fun exportAsPdf(targetUriString: String, widthPx: Int = 1080, heightPx: Int = 1440) = viewModelScope.launch(Dispatchers.IO) {
-        val pages = _uiState.value.pages
+    fun exportAsPdf(targetUriString: String) = viewModelScope.launch(Dispatchers.IO) {
+        val state = _uiState.value
+        val pages = state.pages
+        if (pages.isEmpty()) return@launch
         runCatching {
             val pdf = PdfDocument()
-            pages.forEachIndexed { idx, page ->
-                val bmp = renderPageBitmap(page, widthPx, heightPx)
-                val info = PdfDocument.PageInfo.Builder(widthPx, heightPx, idx + 1).create()
-                val pdfPage = pdf.startPage(info)
-                pdfPage.canvas.drawBitmap(bmp, 0f, 0f, null)
-                pdf.finishPage(pdfPage)
-                bmp.recycle()
+            try {
+                pages.forEachIndexed { idx, page ->
+                    val bmp = renderPageBitmap(page, state.canvasWidthPx, state.canvasHeightPx)
+                    try {
+                        val info = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, idx + 1).create()
+                        val pdfPage = pdf.startPage(info)
+                        pdfPage.canvas.drawBitmap(bmp, 0f, 0f, null)
+                        pdf.finishPage(pdfPage)
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                context.contentResolver.openOutputStream(Uri.parse(targetUriString))?.use { out ->
+                    pdf.writeTo(out)
+                } ?: error("Cannot write PDF")
+            } finally {
+                pdf.close()
             }
-            context.contentResolver.openOutputStream(Uri.parse(targetUriString))?.use { out ->
-                pdf.writeTo(out)
-            } ?: error("Cannot write PDF")
-            pdf.close()
-            _uiState.update { it.copy(statusMessage = "Exported ${pages.size}-page PDF") }
+            _uiState.update { it.copy(statusMessage = "Exported ${pages.size}-page full PDF") }
         }.onFailure { err ->
             _uiState.update { it.copy(statusMessage = err.message ?: "PDF export failed") }
         }
     }
 
-    private fun renderPageBitmap(page: DrawingPage, width: Int, height: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    internal fun computePageBounds(
+        page: DrawingPage,
+        canvasWidthPx: Int,
+        canvasHeightPx: Int,
+    ): PageExportBounds {
+        val baseW = canvasWidthPx.coerceAtLeast(1080).toFloat()
+        val baseH = canvasHeightPx.coerceAtLeast(1440).toFloat()
+        if (page.strokes.isEmpty()) {
+            return PageExportBounds(0f, 0f, baseW.toInt(), baseH.toInt())
+        }
+        var minX = 0f
+        var minY = 0f
+        var maxX = baseW
+        var maxY = baseH
+        page.strokes.forEach { stroke ->
+            val pad = (stroke.strokeWidth / 2f) + 16f
+            stroke.points.forEach { pt ->
+                if (pt.x - pad < minX) minX = pt.x - pad
+                if (pt.y - pad < minY) minY = pt.y - pad
+                if (pt.x + pad > maxX) maxX = pt.x + pad
+                if (pt.y + pad > maxY) maxY = pt.y + pad
+            }
+        }
+        val rawW = (maxX - minX).coerceAtLeast(baseW)
+        val rawH = (maxY - minY).coerceAtLeast(baseH)
+        return PageExportBounds(
+            offsetX = minX,
+            offsetY = minY,
+            width = kotlin.math.ceil(rawW).toInt(),
+            height = kotlin.math.ceil(rawH).toInt(),
+        )
+    }
+
+    private fun combinePageBitmapsVertically(bitmaps: List<Bitmap>): Bitmap {
+        val dividerPx = 6
+        val maxTotalHeight = 12_000f
+        val maxWidth = bitmaps.maxOf { it.width }.coerceAtLeast(1)
+        val rawTotalHeight = bitmaps.sumOf { it.height } + dividerPx * (bitmaps.size - 1)
+        val scale = if (rawTotalHeight > maxTotalHeight) maxTotalHeight / rawTotalHeight.toFloat() else 1f
+        val outWidth = kotlin.math.ceil(maxWidth * scale).toInt().coerceAtLeast(1)
+        val outHeight = kotlin.math.ceil(rawTotalHeight * scale).toInt().coerceAtLeast(1)
+        val combined = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(combined)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        val dividerPaint = Paint().apply { color = 0xFFE0E0E0.toInt() }
+        var curY = 0f
+        bitmaps.forEachIndexed { idx, bmp ->
+            val dstW = bmp.width * scale
+            val dstH = bmp.height * scale
+            val dst = android.graphics.RectF(0f, curY, dstW, curY + dstH)
+            canvas.drawBitmap(bmp, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+            curY += dstH
+            if (idx < bitmaps.lastIndex) {
+                canvas.drawRect(0f, curY, outWidth.toFloat(), curY + dividerPx * scale, dividerPaint)
+                curY += dividerPx * scale
+            }
+        }
+        return combined
+    }
+
+    private fun renderPageBitmap(page: DrawingPage, canvasWidthPx: Int, canvasHeightPx: Int): Bitmap {
+        val bounds = computePageBounds(page, canvasWidthPx, canvasHeightPx)
+        val maxDim = 4096f
+        val scale = if (bounds.width > maxDim || bounds.height > maxDim) {
+            minOf(maxDim / bounds.width, maxDim / bounds.height)
+        } else {
+            1f
+        }
+        val bmpW = kotlin.math.ceil(bounds.width * scale).toInt().coerceAtLeast(1)
+        val bmpH = kotlin.math.ceil(bounds.height * scale).toInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(page.backgroundColorArgb.toInt())
+        canvas.save()
+        canvas.scale(scale, scale)
+        canvas.translate(-bounds.offsetX, -bounds.offsetY)
+
         page.strokes.forEach { stroke ->
             if (stroke.points.isEmpty()) return@forEach
+            val baseColor = if (stroke.tool == DrawingTool.ERASER) page.backgroundColorArgb.toInt() else stroke.colorArgb.toInt()
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (stroke.tool == DrawingTool.ERASER) page.backgroundColorArgb.toInt() else stroke.colorArgb.toInt()
+                color = baseColor
                 strokeWidth = stroke.strokeWidth
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
                 alpha = (stroke.alpha * 255).toInt().coerceIn(20, 255)
             }
-            val path = android.graphics.Path()
-            path.moveTo(stroke.points.first().x, stroke.points.first().y)
-            for (i in 1 until stroke.points.size) {
-                path.lineTo(stroke.points[i].x, stroke.points[i].y)
+            if (stroke.points.size == 1) {
+                val dotPaint = Paint(paint).apply { style = Paint.Style.FILL }
+                canvas.drawCircle(stroke.points[0].x, stroke.points[0].y, stroke.strokeWidth / 2f, dotPaint)
+            } else {
+                val path = android.graphics.Path()
+                path.moveTo(stroke.points[0].x, stroke.points[0].y)
+                for (i in 1 until stroke.points.size) {
+                    val prev = stroke.points[i - 1]
+                    val cur = stroke.points[i]
+                    path.quadTo(prev.x, prev.y, (prev.x + cur.x) / 2f, (prev.y + cur.y) / 2f)
+                }
+                path.lineTo(stroke.points.last().x, stroke.points.last().y)
+                canvas.drawPath(path, paint)
             }
-            canvas.drawPath(path, paint)
         }
+        canvas.restore()
         return bmp
     }
+
+    data class PageExportBounds(
+        val offsetX: Float,
+        val offsetY: Float,
+        val width: Int,
+        val height: Int,
+    )
 
     fun clearStatusMessage() = _uiState.update { it.copy(statusMessage = null) }
 }

@@ -81,7 +81,7 @@ object CryptoPrimitives {
         ivAndCiphertext: ByteArray,
         aad: ByteArray? = null,
     ): ByteArray {
-        require(ivAndCiphertext.size > GCM_IV_BYTES + GCM_TAG_BYTES) {
+        require(ivAndCiphertext.size >= GCM_IV_BYTES + GCM_TAG_BYTES) {
             "Ciphertext too short to contain IV and GCM tag"
         }
         val iv = ivAndCiphertext.copyOfRange(0, GCM_IV_BYTES)

@@ -6,6 +6,10 @@ data class NativeTranscriptSegment(
     val text: String,
 )
 
+fun interface WhisperProgressCallback {
+    fun onProgress(percent: Int)
+}
+
 /**
  * JNI bridge to native whisper.cpp (libnotely_whisper.so).
  */
@@ -24,5 +28,6 @@ object WhisperNativeBridge {
         pcmData: FloatArray,
         languageCode: String,
         numThreads: Int,
+        progressCallback: WhisperProgressCallback?,
     ): Array<NativeTranscriptSegment>?
 }

@@ -27,6 +27,7 @@ data class SecurityUiState(
     val isLocked: Boolean = false,
     val biometricHardwareAvailable: Boolean = false,
     val initialRecoverySecret: String? = null,
+    val pendingLockRecoverySecret: String? = null,
     val authError: String? = null,
     val statusMessage: String? = null,
 )
@@ -38,6 +39,7 @@ class SecurityViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _initialRecovery = MutableStateFlow<String?>(null)
+    private val _pendingLockRecovery = MutableStateFlow<String?>(null)
     private val _authError = MutableStateFlow<String?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
 
@@ -46,6 +48,7 @@ class SecurityViewModel @Inject constructor(
         securityRepo.observeSecurityStatus(),
         securityRepo.observeIsLocked(),
         _initialRecovery,
+        _pendingLockRecovery,
         _authError,
         _statusMessage,
     ) { arr ->
@@ -56,8 +59,9 @@ class SecurityViewModel @Inject constructor(
             isLocked = arr[2] as Boolean,
             biometricHardwareAvailable = BiometricAuthHelper.canAuthenticate(context, cfg.deviceCredentialFallback),
             initialRecoverySecret = arr[3] as String?,
-            authError = arr[4] as String?,
-            statusMessage = arr[5] as String?,
+            pendingLockRecoverySecret = arr[4] as String?,
+            authError = arr[5] as String?,
+            statusMessage = arr[6] as String?,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SecurityUiState())
 
@@ -73,6 +77,12 @@ class SecurityViewModel @Inject constructor(
     fun confirmInitialRecoverySaved() = viewModelScope.launch {
         securityRepo.confirmRecoverySecretSaved()
         _initialRecovery.value = null
+    }
+
+    fun confirmLockRecoverySaved() = viewModelScope.launch {
+        securityRepo.confirmRecoverySecretSaved()
+        _pendingLockRecovery.value = null
+        _statusMessage.value = "Recovery secret confirmed"
     }
 
     fun unlockWithSecret(secret: String) = viewModelScope.launch {
@@ -126,7 +136,10 @@ class SecurityViewModel @Inject constructor(
         val res = securityRepo.setupPinOrPassword(method, chars, pinLength)
         chars.fill('\u0000')
         when (res) {
-            is AppResult.Success -> _statusMessage.value = "App lock enabled (${method.name})"
+            is AppResult.Success -> {
+                _pendingLockRecovery.value = res.data
+                _statusMessage.value = "App lock enabled (${method.name}). Save your new recovery key."
+            }
             is AppResult.Error -> _statusMessage.value = res.error.message
         }
     }

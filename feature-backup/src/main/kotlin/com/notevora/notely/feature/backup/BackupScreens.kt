@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +62,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.common.Formatters
+import com.notevora.notely.core.ui.components.RecoverySecretSaveDialog
 import com.notevora.notely.domain.model.DuplicateResolution
 import com.notevora.notely.domain.model.ExportFormat
 
@@ -75,16 +78,16 @@ fun BackupRestoreScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var backupPassword by remember { mutableStateOf("") }
-    var verifyOnlyMode by remember { mutableStateOf(false) }
-    var restorePassword by remember { mutableStateOf("") }
-    var pendingSourceUri by remember { mutableStateOf<String?>(null) }
-    var showPasswordPromptForImport by remember { mutableStateOf(false) }
-    var duplicateResolution by remember { mutableStateOf(DuplicateResolution.SKIP) }
+    var backupPassword by rememberSaveable { mutableStateOf("") }
+    var verifyOnlyMode by rememberSaveable { mutableStateOf(false) }
+    var restorePassword by rememberSaveable { mutableStateOf("") }
+    var pendingSourceUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPasswordPromptForImport by rememberSaveable { mutableStateOf(false) }
+    var duplicateResolution by rememberSaveable { mutableStateOf(DuplicateResolution.SKIP) }
 
-    val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
-        if (uri != null && backupPassword.isNotBlank()) {
-            viewModel.exportEncryptedBackup(uri.toString(), backupPassword)
+    val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.exportPreparedEncryptedBackup(uri.toString(), backupPassword)
         }
     }
 
@@ -159,7 +162,9 @@ fun BackupRestoreScreen(
                     )
                     Button(
                         onClick = {
+                            viewModel.prepareEncryptedBackupExport(backupPassword)
                             val name = "notevora_backup_${Formatters.formatDayKey(System.currentTimeMillis())}.notelybackup"
+                            ExternalPickerLockGuard.markLaunchingPicker()
                             createBackupLauncher.launch(name)
                         },
                         enabled = backupPassword.length >= 6 && !state.isBusy,
@@ -177,7 +182,11 @@ fun BackupRestoreScreen(
                     Text("Restore or Verify Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
-                            onClick = { verifyOnlyMode = false; openBackupLauncher.launch(arrayOf("*/*")) },
+                            onClick = {
+                                verifyOnlyMode = false
+                                ExternalPickerLockGuard.markLaunchingPicker()
+                                openBackupLauncher.launch(arrayOf("*/*"))
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Outlined.FileOpen, null, Modifier.size(16.dp))
@@ -185,7 +194,11 @@ fun BackupRestoreScreen(
                             Text("Import Backup")
                         }
                         OutlinedButton(
-                            onClick = { verifyOnlyMode = true; openBackupLauncher.launch(arrayOf("*/*")) },
+                            onClick = {
+                                verifyOnlyMode = true
+                                ExternalPickerLockGuard.markLaunchingPicker()
+                                openBackupLauncher.launch(arrayOf("*/*"))
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp))
@@ -295,14 +308,14 @@ fun ImportExportScreen(
             else state.notes.map { it.id }.toSet(),
         )
     }
-    var selectedFolderId by remember { mutableStateOf<String?>(null) }
-    var selectedFormat by remember { mutableStateOf(ExportFormat.MARKDOWN) }
-    var backupPassword by remember { mutableStateOf("") }
+    var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFormat by rememberSaveable { mutableStateOf(ExportFormat.MARKDOWN) }
+    var backupPassword by rememberSaveable { mutableStateOf("") }
 
     val createDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) {
             if (selectedFormat == ExportFormat.ENCRYPTED_BACKUP) {
-                viewModel.exportEncryptedBackup(uri.toString(), backupPassword, selectedIds, selectedFolderId)
+                viewModel.exportPreparedEncryptedBackup(uri.toString(), backupPassword)
             } else {
                 viewModel.exportPlainDocument(selectedIds, selectedFormat, uri.toString())
             }
@@ -432,6 +445,10 @@ fun ImportExportScreen(
                         ExportFormat.ORIGINAL_AUDIO -> "wav"
                         ExportFormat.PNG_DRAWING -> "png"
                     }
+                    if (selectedFormat == ExportFormat.ENCRYPTED_BACKUP) {
+                        viewModel.prepareEncryptedBackupExport(backupPassword, selectedIds, selectedFolderId)
+                    }
+                    ExternalPickerLockGuard.markLaunchingPicker()
                     createDocLauncher.launch("notevora_export.$ext")
                 },
                 enabled = selectedIds.isNotEmpty() && (selectedFormat != ExportFormat.ENCRYPTED_BACKUP || backupPassword.length >= 6),
@@ -522,25 +539,12 @@ fun RecoveryKeyManagerScreen(
             }
 
             state.generatedRecoverySecret?.let { secret ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Save This Recovery Secret Offline Now", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(secret, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(secret)) }) {
-                                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy")
-                            }
-                            Button(onClick = viewModel::confirmRecoverySaved) {
-                                Text("I Have Saved It Safely")
-                            }
-                        }
-                    }
-                }
+                RecoverySecretSaveDialog(
+                    secret = secret,
+                    title = "Save Your New Recovery Secret",
+                    description = "A new 256-bit recovery secret was generated. Save it as a .txt file or copy it safely offline before dismissing.",
+                    onConfirmedSaved = viewModel::confirmRecoverySaved,
+                )
             }
 
             Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -559,7 +563,10 @@ fun RecoveryKeyManagerScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(
-                        onClick = { exportRecoveryLauncher.launch("notevora.notelyrecovery") },
+                        onClick = {
+                            ExternalPickerLockGuard.markLaunchingPicker()
+                            exportRecoveryLauncher.launch("notevora.notelyrecovery")
+                        },
                         enabled = exportProtectionPass.length >= 6,
                         modifier = Modifier.fillMaxWidth(),
                     ) {

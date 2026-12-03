@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/sureshsoudararajan/Notevora/security/advisories/new
+    about: Please report cryptography, backup, or native JNI vulnerabilities privately instead of opening a public issue.
+  - name: Privacy Policy
+    url: https://github.com/sureshsoudararajan/Notevora/blob/main/PRIVACY_POLICY.md
+    about: Review Notevora's zero-telemetry, local-first privacy guarantees.

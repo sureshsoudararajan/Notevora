@@ -6,6 +6,7 @@ import com.notevora.notely.domain.model.AudioRecording
 import com.notevora.notely.domain.model.SpeechLanguageModel
 import com.notevora.notely.domain.model.TranscriptSegment
 import com.notevora.notely.domain.model.TranscriptionEngineType
+import com.notevora.notely.domain.model.TranscriptionProgress
 import kotlinx.coroutines.flow.Flow
 
 interface VoiceAndSpeechRepository {
@@ -22,6 +23,7 @@ interface VoiceAndSpeechRepository {
 
     suspend fun replaceTranscriptSegments(recordingId: String, segments: List<TranscriptSegment>): AppResult<Unit>
     suspend fun updateTranscriptSegmentText(segmentId: String, newText: String): AppResult<Unit>
+    fun observeTranscriptionProgress(): Flow<Map<String, TranscriptionProgress>>
     suspend fun transcribeRecording(
         recordingId: String,
         languageCode: String,

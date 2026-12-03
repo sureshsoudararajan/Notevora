@@ -10,11 +10,16 @@ import com.notevora.notely.domain.model.TranscriptSegment
 import com.notevora.notely.domain.model.TranscriptionEngineType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,6 +61,7 @@ class SpeechTranscriptionCoordinator @Inject constructor(
         encryptedAudioFile: File,
         model: SpeechLanguageModel,
         languageCode: String,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
     ): TranscriptionResult = withContext(Dispatchers.Default) {
         check(WhisperNativeBridge.isNativeLoaded) {
             "Native Whisper engine library is unavailable on this ABI"
@@ -64,10 +70,12 @@ class SpeechTranscriptionCoordinator @Inject constructor(
         check(modelFile.exists()) {
             "Offline speech model for ${model.displayName} is not downloaded. Please download it in Language Manager."
         }
+        onProgress(0.02f, "Verifying speech model…")
         check(modelDownloadManager.verifySha256(modelFile, model.sha256Checksum)) {
             "Downloaded model integrity check failed. Please re-download ${model.displayName}."
         }
 
+        onProgress(0.05f, "Decrypting audio in memory…")
         val wavBytes = vaultCryptoManager.decryptFileToBytes(encryptedAudioFile)
         val pcmSamples = try {
             decodeWav16BitMonoToFloat(wavBytes)
@@ -77,12 +85,14 @@ class SpeechTranscriptionCoordinator @Inject constructor(
 
         require(pcmSamples.isNotEmpty()) { "Audio recording contains no speech samples" }
 
+        onProgress(0.08f, "Loading Whisper engine…")
         val ctxPtr = WhisperNativeBridge.nativeInitContext(modelFile.absolutePath)
         check(ctxPtr != 0L) { "Failed to load Whisper model into memory" }
 
         try {
             // Process in 5-minute chunks (4,800,000 samples @ 16 kHz) to bound RAM on long recordings
             val windowSamples = WavAudioCodec.SAMPLE_RATE_HZ * 300
+            val totalSamples = pcmSamples.size.toFloat()
             val allSegments = mutableListOf<TranscriptSegment>()
             var offsetSamples = 0
             var sortIdx = 0
@@ -91,12 +101,45 @@ class SpeechTranscriptionCoordinator @Inject constructor(
                 val endSamples = minOf(offsetSamples + windowSamples, pcmSamples.size)
                 val slice = pcmSamples.copyOfRange(offsetSamples, endSamples)
                 val timeOffsetMs = (offsetSamples.toLong() * 1000L) / WavAudioCodec.SAMPLE_RATE_HZ
-                val nativeSegs = WhisperNativeBridge.nativeTranscribeFloatPcm(
-                    contextPtr = ctxPtr,
-                    pcmData = slice,
-                    languageCode = languageCode,
-                    numThreads = 0,
-                ) ?: emptyArray()
+                val chunkStartFrac = offsetSamples / totalSamples
+                val chunkEndFrac = endSamples / totalSamples
+                val chunkAudioSec = (endSamples - offsetSamples).toFloat() / WavAudioCodec.SAMPLE_RATE_HZ
+                val estimatedMs = (chunkAudioSec * 1200f).coerceIn(2500f, 35_000f)
+
+                val latestNativePct = AtomicInteger(0)
+                val nativeSegs = coroutineScope {
+                    val startTimeMs = System.currentTimeMillis()
+                    val tickerJob = launch(Dispatchers.Default) {
+                        while (isActive) {
+                            val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+                            val t = elapsedMs / estimatedMs
+                            val timeRamp = (t / (1f + 0.35f * t)).coerceIn(0f, 0.94f)
+                            val withinChunk = maxOf(latestNativePct.get() / 100f, timeRamp).coerceIn(0f, 0.95f)
+                            val overall = (0.08f + (chunkStartFrac + (chunkEndFrac - chunkStartFrac) * withinChunk) * 0.90f)
+                                .coerceIn(0.08f, 0.98f)
+                            onProgress(overall, "Transcribing offline…")
+                            delay(150L)
+                        }
+                    }
+                    try {
+                        WhisperNativeBridge.nativeTranscribeFloatPcm(
+                            contextPtr = ctxPtr,
+                            pcmData = slice,
+                            languageCode = languageCode,
+                            numThreads = 0,
+                            progressCallback = WhisperProgressCallback { pct ->
+                                val clamped = pct.coerceIn(0, 100)
+                                latestNativePct.set(clamped)
+                                val withinChunk = (clamped / 100f).coerceIn(0f, 0.96f)
+                                val overall = (0.08f + (chunkStartFrac + (chunkEndFrac - chunkStartFrac) * withinChunk) * 0.90f)
+                                    .coerceIn(0.08f, 0.98f)
+                                onProgress(overall, "Transcribing offline…")
+                            },
+                        ) ?: emptyArray()
+                    } finally {
+                        tickerJob.cancel()
+                    }
+                }
 
                 for (seg in nativeSegs) {
                     val cleaned = seg.text.trim()
@@ -117,6 +160,7 @@ class SpeechTranscriptionCoordinator @Inject constructor(
                 offsetSamples = endSamples
             }
 
+            onProgress(1.0f, "Saving encrypted transcript…")
             TranscriptionResult(
                 segments = allSegments,
                 engineUsed = TranscriptionEngineType.WHISPER_OFFLINE,

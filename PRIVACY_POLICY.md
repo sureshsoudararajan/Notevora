@@ -1,21 +1,27 @@
-# Privacy Policy — Notevora (Notely)
+# Privacy Policy — Notevora (Project Notely)
 
 **Effective Date:** December 3, 2026
 
-Notevora (Project Notely) is built around a strict **privacy-first, local-first, offline-capable** architecture.
+Notevora (Project Notely) is an open-source, privacy-first, local-first Android notes and voice productivity platform. Protecting user data on-device is fundamental to its design.
 
-## 1. Data Collection
-- **No Account Required:** Notevora does not require registration, login, email addresses, or phone numbers.
-- **Zero Telemetry & Ads:** Notevora contains zero advertising SDKs, zero third-party analytics, and zero behavioral tracking.
-- **No Cloud Storage:** All notes, checklists, voice recordings, transcripts, drawings, OCR scans, reminders, folders, tags, and attachments remain strictly on your device in encrypted local storage.
+---
 
-## 2. Permissions Transparency
-- **Microphone (`RECORD_AUDIO`):** Used strictly when you explicitly tap Record to capture encrypted voice notes. Never records in the background without an ongoing foreground notification initiated by you.
-- **Camera (`CAMERA`):** Used strictly when you open the on-device OCR document scanner. Images are processed locally via ML Kit Text Recognition and stored encrypted on your device.
-- **Internet (`INTERNET`):** Used exclusively when you manually initiate downloading an offline Whisper speech recognition language model in Language Manager. Voice recordings are never uploaded without explicit user consent.
-- **Biometrics (`USE_BIOMETRIC`):** Used solely for local Android BiometricPrompt authentication when enabled in App Lock Settings.
-- **Notifications (`POST_NOTIFICATIONS`):** Used for foreground voice recording status, media playback controls, and local note reminders (with sensitive titles redacted by default).
+## 1. Zero Data Collection or Tracking
+- **No Accounts or Registration:** Notevora does not require registration, login credentials, email addresses, or phone numbers.
+- **Zero Telemetry & Ads:** Notevora contains zero advertising SDKs, zero analytics SDKs, zero crash reporters, and zero tracking identifiers.
+- **100% Local Encrypted Storage:** Notes, checklists, voice recordings, transcripts, drawings, OCR scans, reminders, folders, tags, and attachments are stored strictly inside encrypted local storage on your device (`android:allowBackup="false"`).
 
-## 3. Backups
-- Android cloud auto-backup (`android:allowBackup`) is disabled so unencrypted data never leaves the device.
-- User-initiated `.notelybackup` exports are encrypted end-to-end with your chosen backup password via Argon2id and AES-256-GCM.
+## 2. Explicit Network Usage (`INTERNET`)
+Notevora never opens background connections or uploads user notes or voice recordings. `android.permission.INTERNET` is used **only** when you explicitly trigger one of these actions:
+1. **Downloading Offline Whisper Speech Models:** Triggered manually in **Speech Language Manager** with SHA-256 checksum verification before activation.
+2. **Importing a URL / Fetching Open Graph Previews:** Triggered manually when you tap **Import URL** or **Fetch OG Preview** to retrieve page title, description, site name, and optional `og:image` thumbnail (stored encrypted locally in your note).
+
+## 3. Permissions Transparency
+- **`RECORD_AUDIO`:** Used strictly while recording voice notes via an active user-initiated `VoiceRecordingService` foreground notification.
+- **`CAMERA`:** Used strictly when opening the on-device ML Kit OCR document scanner; captured pages are encrypted immediately inside `vault_ocr/`.
+- **`USE_BIOMETRIC`:** Used strictly for local Android `BiometricPrompt` / Device Credential unlock when enabled in **App Lock Settings**.
+- **`POST_NOTIFICATIONS`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`:** Used solely for ongoing recording status, lock-screen/notification Media3 controls, and scheduled reminders (with sensitive titles redacted by default).
+
+## 4. Portable Backups & Recovery Keys
+- Android Auto Backup (`android:allowBackup="false"`) and cloud extraction are disabled so unencrypted or Keystore-bound files never leave the device automatically.
+- Portable `.notelybackup`, `.notelyrecovery`, and optional user-exported `.txt` recovery key files are created only at user-chosen Storage Access Framework destinations.

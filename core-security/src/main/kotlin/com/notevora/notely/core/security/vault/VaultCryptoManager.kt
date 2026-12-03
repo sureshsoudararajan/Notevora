@@ -188,7 +188,12 @@ class VaultCryptoManager @Inject constructor(
         return null
     }
 
-    suspend fun setupPinOrPassword(method: LockMethod, secret: CharArray, pinLength: Int): String {
+    suspend fun setupPinOrPassword(
+        method: LockMethod,
+        secret: CharArray,
+        pinLength: Int,
+        regenerateRecovery: Boolean = true,
+    ): String {
         require(method == LockMethod.PIN || method == LockMethod.PASSWORD)
         require(secret.isNotEmpty()) { "Secret cannot be empty" }
         return mutex.withLock {
@@ -201,7 +206,7 @@ class VaultCryptoManager @Inject constructor(
                 )
                 val prefs = store.data.first()
                 var generatedRecovery: String? = null
-                if (prefs[Keys.RECOVERY_WRAPPED_DEK].isNullOrBlank()) {
+                if (regenerateRecovery || prefs[Keys.RECOVERY_WRAPPED_DEK].isNullOrBlank()) {
                     generatedRecovery = wrapWithNewRecoveryLocked(dek)
                 }
                 store.edit { edit ->
@@ -295,7 +300,7 @@ class VaultCryptoManager @Inject constructor(
         newPinLength: Int,
     ): Boolean {
         if (!verifyAndUnlock(currentSecret)) return false
-        setupPinOrPassword(newMethod, newSecret, newPinLength)
+        setupPinOrPassword(newMethod, newSecret, newPinLength, regenerateRecovery = false)
         return true
     }
 
@@ -348,7 +353,7 @@ class VaultCryptoManager @Inject constructor(
             }
         }
         if (!unwrapped) return false
-        setupPinOrPassword(newMethod, newSecret, newPinLength)
+        setupPinOrPassword(newMethod, newSecret, newPinLength, regenerateRecovery = false)
         return true
     }
 

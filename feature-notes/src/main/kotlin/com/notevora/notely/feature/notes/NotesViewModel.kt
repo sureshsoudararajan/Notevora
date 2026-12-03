@@ -2,6 +2,7 @@ package com.notevora.notely.feature.notes
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.notevora.notely.core.common.AppResult
 import com.notevora.notely.core.common.Formatters
 import com.notevora.notely.domain.model.AttachmentItem
 import com.notevora.notely.domain.model.Folder
@@ -11,6 +12,7 @@ import com.notevora.notely.domain.model.NoteSortOrder
 import com.notevora.notely.domain.model.NoteType
 import com.notevora.notely.domain.model.RepeatInterval
 import com.notevora.notely.domain.model.Tag
+import com.notevora.notely.domain.model.UrlPreviewMetadata
 import com.notevora.notely.domain.repository.DrawingOcrAttachmentRepository
 import com.notevora.notely.domain.repository.NoteRepository
 import com.notevora.notely.domain.repository.PreferencesRepository
@@ -119,6 +121,7 @@ class NotesViewModel @Inject constructor(
         if (ids.isEmpty()) return@launch
         noteRepository.setPinned(ids, pinned)
         clearSelection()
+        _statusMessage.value = if (pinned) "Pinned ${ids.size} note(s)" else "Unpinned ${ids.size} note(s)"
     }
 
     fun bulkFavorite(favorite: Boolean) = viewModelScope.launch {
@@ -126,6 +129,7 @@ class NotesViewModel @Inject constructor(
         if (ids.isEmpty()) return@launch
         noteRepository.setFavorite(ids, favorite)
         clearSelection()
+        _statusMessage.value = if (favorite) "Added ${ids.size} note(s) to Favorites" else "Removed ${ids.size} note(s) from Favorites"
     }
 
     fun bulkArchive(archived: Boolean) = viewModelScope.launch {
@@ -214,6 +218,54 @@ class NotesViewModel @Inject constructor(
 
     fun deleteTag(tagId: String) = viewModelScope.launch {
         noteRepository.deleteTag(tagId)
+        _statusMessage.value = "Tag deleted"
+    }
+
+    fun renameTag(tag: Tag, newName: String) = viewModelScope.launch {
+        val trimmed = newName.trim().removePrefix("#")
+        if (trimmed.isEmpty()) return@launch
+        noteRepository.saveTag(tag.copy(name = trimmed))
+        _statusMessage.value = "Renamed tag to #$trimmed"
+    }
+
+    fun updateTagColor(tag: Tag, colorArgb: Long?) = viewModelScope.launch {
+        noteRepository.saveTag(tag.copy(colorArgb = colorArgb))
+        _statusMessage.value = "Updated tag color"
+    }
+
+    fun renameFolder(folder: Folder, newName: String) = viewModelScope.launch {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return@launch
+        noteRepository.saveFolder(folder.copy(name = trimmed))
+        _statusMessage.value = "Renamed folder to $trimmed"
+    }
+
+    fun createNoteForDayKey(dayKey: String, onNoteReady: (String) -> Unit) = viewModelScope.launch {
+        val parts = dayKey.split("-")
+        val nowCal = Calendar.getInstance()
+        val targetCal = Calendar.getInstance().apply {
+            if (parts.size == 3) {
+                val y = parts[0].toIntOrNull() ?: nowCal.get(Calendar.YEAR)
+                val m = (parts[1].toIntOrNull() ?: (nowCal.get(Calendar.MONTH) + 1)) - 1
+                val d = parts[2].toIntOrNull() ?: nowCal.get(Calendar.DAY_OF_MONTH)
+                set(y, m, d, nowCal.get(Calendar.HOUR_OF_DAY), nowCal.get(Calendar.MINUTE), nowCal.get(Calendar.SECOND))
+                set(Calendar.MILLISECOND, 0)
+            }
+        }
+        val targetMs = targetCal.timeInMillis
+        val id = UUID.randomUUID().toString()
+        noteRepository.saveNote(
+            Note(
+                id = id,
+                title = "",
+                content = "",
+                noteType = NoteType.TEXT,
+                createdAtMs = targetMs,
+                updatedAtMs = targetMs,
+            ),
+            recordRevision = false,
+        )
+        onNoteReady(id)
     }
 
     fun createOrOpenDailyNote(onNoteReady: (String) -> Unit) = viewModelScope.launch {
@@ -305,6 +357,53 @@ class NotesViewModel @Inject constructor(
     fun exportAttachment(attachmentId: String, targetUriString: String) = viewModelScope.launch {
         mediaRepository.exportAttachmentToUri(attachmentId, targetUriString)
         _statusMessage.value = "Attachment exported"
+    }
+
+    suspend fun fetchUrlMetadata(url: String): AppResult<UrlPreviewMetadata> =
+        mediaRepository.fetchUrlMetadata(url)
+
+    fun createNoteFromUrl(metadata: UrlPreviewMetadata, onNoteReady: (String) -> Unit) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        val id = UUID.randomUUID().toString()
+        val content = buildString {
+            append("## [${metadata.title}](${metadata.resolvedUrl})\n")
+            if (metadata.siteName.isNotBlank()) {
+                append("**Source:** ${metadata.siteName}\n")
+            }
+            if (metadata.description.isNotBlank()) {
+                append("\n> ${metadata.description}\n")
+            }
+            append("\n[${metadata.resolvedUrl}](${metadata.resolvedUrl})\n")
+        }
+        noteRepository.saveNote(
+            Note(
+                id = id,
+                title = metadata.title.ifBlank { metadata.siteName.ifBlank { "Web Bookmark" } },
+                content = content,
+                noteType = NoteType.TEXT,
+                createdAtMs = now,
+                updatedAtMs = now,
+            ),
+            recordRevision = true,
+            revisionSummary = "Imported URL bookmark",
+        )
+        val thumbBytes = metadata.thumbnailBytes
+        if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+            val ext = when (metadata.thumbnailMimeType) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> "jpg"
+            }
+            val safeName = metadata.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(32).ifBlank { "web_thumb" }
+            mediaRepository.importAttachmentBytes(
+                noteId = id,
+                displayName = "OG_Thumbnail_$safeName.$ext",
+                mimeType = metadata.thumbnailMimeType ?: "image/jpeg",
+                bytes = thumbBytes,
+            )
+        }
+        _statusMessage.value = "URL imported with Open Graph preview"
+        onNoteReady(id)
     }
 
     fun clearStatusMessage() {

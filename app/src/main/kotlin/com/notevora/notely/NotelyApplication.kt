@@ -13,6 +13,7 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.notevora.notely.core.common.ExternalPickerLockGuard
 import com.notevora.notely.core.common.SafeLogger
 import com.notevora.notely.core.security.vault.VaultCryptoManager
 import com.notevora.notely.domain.model.LockTimeout
@@ -70,6 +71,7 @@ class NotelyApplication : Application(), Configuration.Provider {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
                 lastBackgroundedAtMs = System.currentTimeMillis()
+                if (ExternalPickerLockGuard.shouldSuppressImmediateLock()) return
                 appScope.launch {
                     val cfg = vaultCryptoManager.appLockConfigFlow.first()
                     if (cfg.isEnabled && cfg.lockTimeout == LockTimeout.IMMEDIATE) {
@@ -81,6 +83,8 @@ class NotelyApplication : Application(), Configuration.Provider {
             override fun onStart(owner: LifecycleOwner) {
                 if (lastBackgroundedAtMs == 0L) return
                 val elapsed = System.currentTimeMillis() - lastBackgroundedAtMs
+                val returnedFromPicker = ExternalPickerLockGuard.consumePickerReturn()
+                if (returnedFromPicker) return
                 appScope.launch {
                     val cfg = vaultCryptoManager.appLockConfigFlow.first()
                     if (cfg.isEnabled && elapsed >= cfg.lockTimeout.durationMs) {

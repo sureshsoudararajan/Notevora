@@ -66,6 +66,7 @@ data class OcrScanResult(
 
 enum class AttachmentCategory {
     IMAGE,
+    VIDEO,
     PDF,
     DOCUMENT,
     AUDIO,
@@ -81,4 +82,15 @@ data class AttachmentItem(
     val sizeBytes: Long,
     val category: AttachmentCategory,
     val createdAtMs: Long,
+)
+
+data class UrlPreviewMetadata(
+    val requestedUrl: String,
+    val resolvedUrl: String,
+    val title: String,
+    val description: String,
+    val siteName: String,
+    val imageUrl: String?,
+    val thumbnailBytes: ByteArray? = null,
+    val thumbnailMimeType: String? = null,
 )

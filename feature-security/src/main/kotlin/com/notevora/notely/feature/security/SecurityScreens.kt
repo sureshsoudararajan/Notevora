@@ -72,9 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notevora.notely.core.common.Formatters
+import com.notevora.notely.core.ui.components.RecoverySecretSaveDialog
 import com.notevora.notely.domain.model.LockMethod
 import com.notevora.notely.domain.model.LockTimeout
-import java.nio.charset.StandardCharsets
 
 @Composable
 fun AppLockGateScreen(
@@ -231,87 +231,11 @@ fun InitialRecoverySecretDialog(
     secret: String,
     onConfirmedSaved: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var savedStatus by remember { mutableStateOf<String?>(null) }
-
-    val saveTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                val payload = buildString {
-                    appendLine("NOTEVORA (NOTELY) - ENCRYPTED VAULT RECOVERY KEY")
-                    appendLine("Created: ${Formatters.formatDateTime(System.currentTimeMillis())}")
-                    appendLine()
-                    appendLine("Recovery Secret:")
-                    appendLine(secret)
-                    appendLine()
-                    appendLine("IMPORTANT:")
-                    appendLine("Store this file in a secure offline location (e.g. USB drive or password manager).")
-                    appendLine("Losing both your app PIN/password and this recovery secret makes encrypted data permanently unrecoverable.")
-                }
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
-                } ?: error("Unable to open chosen file location")
-                savedStatus = "Saved recovery key .txt file successfully!"
-            }.onFailure { err ->
-                savedStatus = "Save failed: ${err.message}"
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = {},
-        title = { Text("Save Your Recovery Secret") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Notevora created your local 256-bit encrypted vault. Screenshots are blocked for security—save this recovery secret as a .txt file to your chosen folder or copy it safely offline.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                    Text(
-                        text = secret,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FilledTonalButton(
-                        onClick = { saveTxtLauncher.launch("notevora_recovery_key.txt") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Outlined.Download, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Save .txt")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(secret))
-                            savedStatus = "Copied recovery secret to clipboard"
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Copy")
-                    }
-                }
-                savedStatus?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onConfirmedSaved) {
-                Text("I Have Saved It Safely")
-            }
-        },
+    RecoverySecretSaveDialog(
+        secret = secret,
+        title = "Save Your Recovery Secret",
+        description = "Notevora created your local 256-bit encrypted vault. Screenshots are blocked for security—save this recovery secret as a .txt file to your chosen folder or copy it safely offline.",
+        onConfirmedSaved = onConfirmedSaved,
     )
 }
 
@@ -704,6 +628,15 @@ fun AppLockSettingsScreen(
                 }) { Text("Disable") }
             },
             dismissButton = { TextButton(onClick = { showDisableDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    state.pendingLockRecoverySecret?.let { recoverySecret ->
+        RecoverySecretSaveDialog(
+            secret = recoverySecret,
+            title = "Save Your New Recovery Key",
+            description = "App Lock is now enabled and a new 256-bit recovery secret was generated. Save this recovery key as a .txt file before closing.",
+            onConfirmedSaved = viewModel::confirmLockRecoverySaved,
         )
     }
 }

@@ -384,106 +384,124 @@ class SecurityAndBackupRepositoryImpl @Inject constructor(
 
             val filesMap = linkedMapOf<String, ByteArray>()
 
-            val recordings = voiceDao.getAllRecordingsRaw().filter { it.noteId in noteIdSet }.map { r ->
-                val aad = "audio_recordings:${r.id}"
-                val fileName = vaultCrypto.decryptField(r.encryptedFileName, aad)
-                val encAudioFile = recordingController.getEncryptedAudioFile(fileName)
-                if (encAudioFile.exists()) {
-                    filesMap["audio/$fileName"] = vaultCrypto.decryptFileToBytes(encAudioFile)
-                }
-                BackupRecordingDto(
-                    id = r.id,
-                    noteId = r.noteId,
-                    title = vaultCrypto.decryptField(r.encryptedTitle, aad),
-                    encryptedFileName = fileName,
-                    mimeType = r.mimeType,
-                    durationMs = r.durationMs,
-                    fileSizeBytes = r.fileSizeBytes,
-                    sampleRateHz = r.sampleRateHz,
-                    waveformJson = vaultCrypto.decryptField(r.encryptedWaveformJson, aad),
-                    languageCode = r.languageCode,
-                    transcriptionStatus = r.transcriptionStatus,
-                    transcriptionEngine = r.transcriptionEngine,
-                    isOfflineTranscription = r.isOfflineTranscription,
-                    createdAtMs = r.createdAtMs,
-                    updatedAtMs = r.updatedAtMs,
-                )
+            val recordings = voiceDao.getAllRecordingsRaw().filter { it.noteId in noteIdSet }.mapNotNull { r ->
+                runCatching {
+                    val aad = "audio_recordings:${r.id}"
+                    val fileName = vaultCrypto.decryptField(r.encryptedFileName, aad)
+                    val encAudioFile = recordingController.getEncryptedAudioFile(fileName)
+                    if (encAudioFile.exists() && encAudioFile.length() >= com.notevora.notely.core.security.crypto.ChunkedEncryptedFile.HEADER_SIZE) {
+                        runCatching { vaultCrypto.decryptFileToBytes(encAudioFile) }.getOrNull()?.let {
+                            filesMap["audio/$fileName"] = it
+                        }
+                    }
+                    BackupRecordingDto(
+                        id = r.id,
+                        noteId = r.noteId,
+                        title = vaultCrypto.decryptField(r.encryptedTitle, aad),
+                        encryptedFileName = fileName,
+                        mimeType = r.mimeType,
+                        durationMs = r.durationMs,
+                        fileSizeBytes = r.fileSizeBytes,
+                        sampleRateHz = r.sampleRateHz,
+                        waveformJson = vaultCrypto.decryptField(r.encryptedWaveformJson, aad),
+                        languageCode = r.languageCode,
+                        transcriptionStatus = r.transcriptionStatus,
+                        transcriptionEngine = r.transcriptionEngine,
+                        isOfflineTranscription = r.isOfflineTranscription,
+                        createdAtMs = r.createdAtMs,
+                        updatedAtMs = r.updatedAtMs,
+                    )
+                }.getOrNull()
             }
             val recIds = recordings.map { it.id }.toSet()
 
-            val segments = voiceDao.getAllSegmentsRaw().filter { it.recordingId in recIds }.map { s ->
-                BackupSegmentDto(
-                    id = s.id,
-                    recordingId = s.recordingId,
-                    startMs = s.startMs,
-                    endMs = s.endMs,
-                    text = vaultCrypto.decryptField(s.encryptedText, "transcript_segments:${s.id}"),
-                    sortOrder = s.sortOrder,
-                    isEdited = s.isEdited,
-                )
+            val segments = voiceDao.getAllSegmentsRaw().filter { it.recordingId in recIds }.mapNotNull { s ->
+                runCatching {
+                    BackupSegmentDto(
+                        id = s.id,
+                        recordingId = s.recordingId,
+                        startMs = s.startMs,
+                        endMs = s.endMs,
+                        text = vaultCrypto.decryptField(s.encryptedText, "transcript_segments:${s.id}"),
+                        sortOrder = s.sortOrder,
+                        isEdited = s.isEdited,
+                    )
+                }.getOrNull()
             }
-            val bookmarks = voiceDao.getAllBookmarksRaw().filter { it.recordingId in recIds }.map { b ->
-                val aad = "audio_bookmarks:${b.id}"
-                BackupBookmarkDto(
-                    id = b.id,
-                    recordingId = b.recordingId,
-                    timestampMs = b.timestampMs,
-                    title = vaultCrypto.decryptField(b.encryptedTitle, aad),
-                    description = vaultCrypto.decryptField(b.encryptedDescription, aad),
-                    linkedSegmentId = b.linkedSegmentId,
-                    createdAtMs = b.createdAtMs,
-                )
+            val bookmarks = voiceDao.getAllBookmarksRaw().filter { it.recordingId in recIds }.mapNotNull { b ->
+                runCatching {
+                    val aad = "audio_bookmarks:${b.id}"
+                    BackupBookmarkDto(
+                        id = b.id,
+                        recordingId = b.recordingId,
+                        timestampMs = b.timestampMs,
+                        title = vaultCrypto.decryptField(b.encryptedTitle, aad),
+                        description = vaultCrypto.decryptField(b.encryptedDescription, aad),
+                        linkedSegmentId = b.linkedSegmentId,
+                        createdAtMs = b.createdAtMs,
+                    )
+                }.getOrNull()
             }
 
             val drawingsDir = File(context.filesDir, "vault_drawings")
-            val drawings = mediaDao.getAllDrawingsRaw().filter { it.noteId in noteIdSet }.map { d ->
-                val aad = "drawings:${d.id}"
-                val fileName = vaultCrypto.decryptField(d.encryptedPagesFileName, aad)
-                val encFile = File(drawingsDir, fileName)
-                if (encFile.exists()) {
-                    filesMap["drawings/$fileName"] = vaultCrypto.decryptFileToBytes(encFile)
-                }
-                BackupDrawingDto(
-                    id = d.id,
-                    noteId = d.noteId,
-                    title = vaultCrypto.decryptField(d.encryptedTitle, aad),
-                    pagesFileName = fileName,
-                    createdAtMs = d.createdAtMs,
-                    updatedAtMs = d.updatedAtMs,
-                )
+            val drawings = mediaDao.getAllDrawingsRaw().filter { it.noteId in noteIdSet }.mapNotNull { d ->
+                runCatching {
+                    val aad = "drawings:${d.id}"
+                    val fileName = vaultCrypto.decryptField(d.encryptedPagesFileName, aad)
+                    val encFile = File(drawingsDir, fileName)
+                    if (encFile.exists() && encFile.length() >= com.notevora.notely.core.security.crypto.ChunkedEncryptedFile.HEADER_SIZE) {
+                        runCatching { vaultCrypto.decryptFileToBytes(encFile) }.getOrNull()?.let {
+                            filesMap["drawings/$fileName"] = it
+                        }
+                    }
+                    BackupDrawingDto(
+                        id = d.id,
+                        noteId = d.noteId,
+                        title = vaultCrypto.decryptField(d.encryptedTitle, aad),
+                        pagesFileName = fileName,
+                        createdAtMs = d.createdAtMs,
+                        updatedAtMs = d.updatedAtMs,
+                    )
+                }.getOrNull()
             }
 
-            val ocrResults = mediaDao.getAllOcrRaw().filter { it.noteId == null || it.noteId in noteIdSet }.map { o ->
-                val aad = "ocr_results:${o.id}"
-                BackupOcrDto(
-                    id = o.id,
-                    noteId = o.noteId,
-                    title = vaultCrypto.decryptField(o.encryptedTitle, aad),
-                    pagesMetaJson = vaultCrypto.decryptField(o.encryptedPagesMetaJson, aad),
-                    combinedText = vaultCrypto.decryptField(o.encryptedCombinedText, aad),
-                    languageCode = o.languageCode,
-                    createdAtMs = o.createdAtMs,
-                )
+            val ocrResults = mediaDao.getAllOcrRaw().filter { it.noteId == null || it.noteId in noteIdSet }.mapNotNull { o ->
+                runCatching {
+                    val aad = "ocr_results:${o.id}"
+                    BackupOcrDto(
+                        id = o.id,
+                        noteId = o.noteId,
+                        title = vaultCrypto.decryptField(o.encryptedTitle, aad),
+                        pagesMetaJson = vaultCrypto.decryptField(o.encryptedPagesMetaJson, aad),
+                        combinedText = vaultCrypto.decryptField(o.encryptedCombinedText, aad),
+                        languageCode = o.languageCode,
+                        createdAtMs = o.createdAtMs,
+                    )
+                }.getOrNull()
             }
 
             val attachmentsDir = File(context.filesDir, "vault_attachments")
-            val attachments = mediaDao.getAllAttachmentsRaw().filter { it.noteId in noteIdSet }.map { a ->
-                val aad = "attachments:${a.id}"
-                val fileName = vaultCrypto.decryptField(a.encryptedFileName, aad)
-                val encFile = File(attachmentsDir, fileName)
-                if (encFile.exists()) {
-                    filesMap["attachments/$fileName"] = vaultCrypto.decryptFileToBytes(encFile)
-                }
-                BackupAttachmentDto(
-                    id = a.id,
-                    noteId = a.noteId,
-                    displayName = vaultCrypto.decryptField(a.encryptedDisplayName, aad),
-                    encryptedFileName = fileName,
-                    mimeType = a.mimeType,
-                    sizeBytes = a.sizeBytes,
-                    category = a.category,
-                    createdAtMs = a.createdAtMs,
-                )
+            val attachments = mediaDao.getAllAttachmentsRaw().filter { it.noteId in noteIdSet }.mapNotNull { a ->
+                runCatching {
+                    val aad = "attachments:${a.id}"
+                    val fileName = vaultCrypto.decryptField(a.encryptedFileName, aad)
+                    val encFile = File(attachmentsDir, fileName)
+                    if (encFile.exists() && encFile.length() >= com.notevora.notely.core.security.crypto.ChunkedEncryptedFile.HEADER_SIZE) {
+                        runCatching { vaultCrypto.decryptFileToBytes(encFile) }.getOrNull()?.let {
+                            filesMap["attachments/$fileName"] = it
+                        }
+                    }
+                    BackupAttachmentDto(
+                        id = a.id,
+                        noteId = a.noteId,
+                        displayName = vaultCrypto.decryptField(a.encryptedDisplayName, aad),
+                        encryptedFileName = fileName,
+                        mimeType = a.mimeType,
+                        sizeBytes = a.sizeBytes,
+                        category = a.category,
+                        createdAtMs = a.createdAtMs,
+                    )
+                }.getOrNull()
             }
 
             val reminders = mediaDao.getAllRemindersRaw().filter { it.noteId in noteIdSet }.map { rm ->

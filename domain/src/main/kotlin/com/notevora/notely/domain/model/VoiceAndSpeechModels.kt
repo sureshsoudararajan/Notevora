@@ -86,3 +86,9 @@ data class SpeechLanguageModel(
     val progressFraction: Float
         get() = if (sizeBytes <= 0L) 0f else (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f)
 }
+
+data class TranscriptionProgress(
+    val recordingId: String,
+    val fraction: Float = 0f,
+    val stageLabel: String = "Preparing…",
+)
