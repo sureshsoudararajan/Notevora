@@ -349,31 +349,6 @@ fun HomeScreen(
                     }
                 }
 
-                if (state.recentNotes.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine) {
-                        Text("Recently Edited", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    }
-                    item(span = StaggeredGridItemSpan.FullLine) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(state.recentNotes.take(6), key = { "rec_${it.id}" }) { note ->
-                                Box(modifier = Modifier.width(240.dp)) {
-                                    NotelyNoteCard(
-                                        note = note,
-                                        isSelected = note.id in state.selectedNoteIds,
-                                        folderName = note.folderId?.let { folderNamesById[it] },
-                                        tagNames = note.tagIds.mapNotNull { tagNamesById[it] },
-                                        onClick = {
-                                            if (state.selectedNoteIds.isNotEmpty()) viewModel.toggleSelection(note.id)
-                                            else onOpenNote(note.id)
-                                        },
-                                        onLongClick = { viewModel.toggleSelection(note.id) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Text(
                         "All Notes (${state.activeNotes.size})",

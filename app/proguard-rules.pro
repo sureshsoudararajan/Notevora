@@ -20,9 +20,18 @@
 -keep class org.bouncycastle.crypto.generators.Argon2BytesGenerator { *; }
 -keep class org.bouncycastle.crypto.params.Argon2Parameters** { *; }
 
-# ML Kit Text Recognition
+# Firebase Components / ML Kit Text Recognition (keep ComponentRegistrar zero-arg constructors in R8 full mode)
 -dontwarn com.google.mlkit.**
+-dontwarn com.google.firebase.components.**
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+    java.util.List getComponents();
+}
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.mlkit.common.** { *; }
+-keep class com.google.mlkit.vision.** { *; }
 -keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_bundled_common.** { *; }
 
 # SQLCipher / SQLite
 -dontwarn net.sqlcipher.**

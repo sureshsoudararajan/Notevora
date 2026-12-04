@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.2] - 2026-12-04
+
+Hotfix release addressing Home UI cleanup and R8 Full Mode `MlKitInitProvider` release startup stability.
+
+### Changed
+- **Home Screen Cleanup:** Removed the redundant **Recently Edited** horizontal row from `HomeScreen`, keeping **Pinned** and **All Notes** direct and uncluttered.
+
+### Fixed
+- **R8 Release Startup Crash (`MlKitInitProvider` / `ComponentDiscovery`):** Added explicit ProGuard/R8 Full Mode keep rules for `com.google.firebase.components.ComponentRegistrar { <init>(); getComponents(); }`, `com.google.mlkit.common.**`, `com.google.mlkit.vision.**`, and bundled ML Kit text recognition classes so release APKs instantiate `CommonComponentRegistrar` and `VisionCommonRegistrar` cleanly without `NoSuchMethodException`.
+
+---
+
 ## [1.0.1] - 2026-12-03
 
 Major stability, UX, rich-text viewer, media attachment preview, Open Graph bookmarking, R8 release hardening, and multi-ABI CI/CD release for **Notevora**.
