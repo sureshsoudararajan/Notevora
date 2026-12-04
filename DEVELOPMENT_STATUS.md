@@ -1,4 +1,4 @@
-# Notevora Development Status (`v1.0.1`)
+# Notevora Development Status (`v1.0.0`)
 
 Current implementation, verification, and release readiness tracking for **Notevora (Project Notely)**.
 
@@ -7,14 +7,14 @@ Current implementation, verification, and release readiness tracking for **Notev
 | Area | Status | Notes & References |
 | :--- | :---: | :--- |
 | **Multi-Module Architecture** | Ready | 19 Gradle modules ([settings.gradle.kts](settings.gradle.kts), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
-| **Zero-Knowledge Encryption & Vault** | Ready | AES-256-GCM fields + Chunked `NVEC` streams + Argon2id + Android Keystore ([SECURITY.md](SECURITY.md)) |
+| **Zero-Knowledge Encryption & Vault** | Ready | AES-256-GCM fields (0-byte empty-string safe) + Chunked `NVEC` streams + Argon2id + Android Keystore + `ExternalPickerLockGuard` ([SECURITY.md](SECURITY.md)) |
 | **App Lock & Recovery Save Prompts** | Ready | 4/6/8 PIN, Password, Biometrics, `FLAG_SECURE`, auto `.txt` save prompts on first launch, lock enable & regeneration |
-| **Rich-Text Editor & Viewer Mode** | Ready | Markdown & span editor, `RichNoteViewer` (`H1–H3`, `__underline__`, `==highlight==`, links, code, quotes, dividers), cursor checklists, note colors inside editor |
+| **Rich-Text Editor, Folders & Calendar** | Ready | Markdown & span editor, `RichNoteViewer` (`H1–H3`, `__underline__`, `==highlight==`, links, code, quotes, dividers), cursor checklists, note colors, inline Folder/Tag creation, Calendar date notes & Date/Time picker |
 | **Voice Recording & Offline `whisper.cpp`** | Ready | Foreground recorder, `EncryptedAudioDataSource`, native Whisper JNI progress callback (`0%–100%`), exit guards & note insertion |
 | **Handwriting Canvas & Multi-Page Export** | Ready | Smart Palm Rejection + Stylus-Only mode, full-bounds PNG stitching & multi-page PDF export |
 | **On-Device OCR & URL Open Graph Import** | Ready | CameraX + ML Kit OCR, OkHttp + `OpenGraphParser` metadata + encrypted thumbnail import |
 | **In-Note Encrypted Media Viewers** | Ready | In-app pinch-zoom Images, Audio mini-player, streaming encrypted Video (`ExoPlayer`), `PdfRenderer` PDFs, Text viewer |
-| **ABI Splits, R8 Minify & Release CI** | Ready | `-PenableAbiSplits=true` (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`) + single universal debug APK + `mapping.txt` + `SHA256SUMS.txt` |
+| **ABI Splits, R8 Minify & Release CI** | Ready | R8 Full Mode + ML Kit `ComponentRegistrar` rules, `-PenableAbiSplits=true` (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`) + single universal debug APK + `mapping.txt` + `SHA256SUMS.txt` |
 
 ---
 
@@ -33,7 +33,7 @@ Current implementation, verification, and release readiness tracking for **Notev
 
 ## Release Build Matrix (`v*` Tag)
 
-When pushing a `v*` tag (such as `v1.0.1`), [.github/workflows/release.yml](.github/workflows/release.yml) builds and attaches all 7 release assets after `apksigner` signature verification:
+When pushing a `v*` tag (such as `v1.0.0`), [.github/workflows/release.yml](.github/workflows/release.yml) builds and attaches all 7 release assets after `apksigner` signature verification:
 
 - **Signed Release APKs (R8 Minified):** `notevora-<tag>-arm64-v8a.apk`, `notevora-<tag>-armeabi-v7a.apk`, `notevora-<tag>-x86_64.apk`, `notevora-<tag>-universal.apk`
 - **Universal Debug APK:** `notevora-<tag>-debug.apk`

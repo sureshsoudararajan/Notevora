@@ -6,51 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [1.0.2] - 2026-12-04
+## [1.0.0] - 2026-12-04
 
-Hotfix release addressing Home UI cleanup and R8 Full Mode `MlKitInitProvider` release startup stability.
-
-### Changed
-- **Home Screen Cleanup:** Removed the redundant **Recently Edited** horizontal row from `HomeScreen`, keeping **Pinned** and **All Notes** direct and uncluttered.
-
-### Fixed
-- **R8 Release Startup Crash (`MlKitInitProvider` / `ComponentDiscovery`):** Added explicit ProGuard/R8 Full Mode keep rules for `com.google.firebase.components.ComponentRegistrar { <init>(); getComponents(); }`, `com.google.mlkit.common.**`, `com.google.mlkit.vision.**`, and bundled ML Kit text recognition classes so release APKs instantiate `CommonComponentRegistrar` and `VisionCommonRegistrar` cleanly without `NoSuchMethodException`.
-
----
-
-## [1.0.1] - 2026-12-03
-
-Major stability, UX, rich-text viewer, media attachment preview, Open Graph bookmarking, R8 release hardening, and multi-ABI CI/CD release for **Notevora**.
+Initial public open-source release of **Notevora (Project Notely)** — a privacy-first, local-first Android encrypted notes, offline `whisper.cpp` voice transcription, handwriting canvas, and on-device OCR productivity platform.
 
 ### Added
-- **In-Note Encrypted Media & Document Viewers:** Tap or play encrypted attachments directly inside notes—pinch-to-zoom Image viewer, foreground Media3 Audio player, encrypted streaming Media3 Video player (`AttachmentCategory.VIDEO`), scrollable in-app `PdfRenderer` PDF viewer, and text/code viewer (`AttachmentViewerDialogs.kt`, `EncryptedAudioDataSource`).
-- **URL Import with Open Graph Metadata & Thumbnails:** Added **Import URL** in Home quick-create SpeedDial and Note Editor (with live **Fetch OG Preview** inside the link dialog), parsing `og:title`, `og:description`, `og:site_name`, and downloading/encrypting `og:image` thumbnails locally (`OpenGraphParser`, `DrawingOcrAttachmentRepository`).
-- **True Markdown & Rich-Text Viewer Mode:** Added block and inline preview rendering (`RichNoteViewer`, `RichTextRenderer`) supporting `H1`/`H2`/`H3`, underline (`__text__`), bold, italic, strikethrough, highlight (`==text==`), code blocks, blockquotes, horizontal dividers, interactive inline checklists, clickable `LinkAnnotation.Url` links, and cursor-word formatting fallbacks.
-- **Smart Palm Rejection & Stylus-Only Mode:** Added multi-tier **Palm Reject** (prioritizing `Stylus`/`Eraser`/`Mouse`, rejecting resting touch contacts while stylus is active/hovering and rejecting multi-finger palm touches) paired with an explicit **Stylus Only** toggle and visible status banner (`HandwritingScreen`).
-- **Live Whisper Transcription Progress & Exit Guards:** Wired `whisper.cpp` `progress_callback` through JNI (`notely_whisper_jni.cpp`, `WhisperProgressCallback`) with an elapsed-time smoothing estimator (`0%–100%`), added **Insert into Note** action + reactive DB observation in `NoteEditorViewModel`, and added confirmation dialogs before leaving active recordings or unsaved transcripts.
-- **Organization, Security & UI Polish:**
-  - Toggleable **Pin / Unpin** and **Favorite / Unfavorite** long-press selection actions across `HomeScreen` and `NotesFilterListScreen`.
-  - Long-press option sheets on **Tags** (Filter, Rename, Color, Delete) and **Folders** (Open, Rename, Recycle Bin).
-  - Applied per-note custom palette colors inside `NoteEditorScreen` (`Scaffold` & `TopAppBar`).
-  - Prompted **Save `.txt` Recovery Key** (`RecoverySecretSaveDialog`) automatically upon enabling App Lock and each time a new recovery secret is generated.
-  - Updated Settings & About screens with `SupportDeveloperCard` (offline UPI QR dialog + GitHub Sponsors), `EngineDiagnosticsDialog`, inline cache cleanup, and `Reset Preferences`.
-- **Calendar Date Note Creation, In-Note Date & Time Picker & Inline Folder/Tag Creation:** Create notes directly for any selected day in **Calendar** (`CalendarViewScreen`), adjust any note's date & time via Material 3 DatePicker/TimePicker (preserving custom timestamps across auto-saves), and create folders/tags inline inside the in-note **Folder & Tags** bottom sheet (`NoteEditorScreen`).
-- **CI/CD & Documentation:** Added GitHub Actions CI ([ci.yml](.github/workflows/ci.yml)), signed multi-ABI + universal Release packaging ([release.yml](.github/workflows/release.yml)), `.github/ISSUE_TEMPLATE/*`, [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Multi-Module Architecture & Material 3 Personalization:**
+  - 19-module Clean Architecture + MVVM codebase (`:app`, `:core`, `:domain`, `:core-security`, `:core-database`, `:core-audio`, `:core-speech`, `:core-ui`, `:data`, and 10 feature modules) built with Jetpack Compose, Dagger Hilt, Room, and DataStore.
+  - Material 3 adaptive UI (`NavigationBar` + tablet `NavigationRail`) with **4 theme modes** (`System default`, `Light`, `Dark`, `AMOLED Pure Black`), Material You dynamic colors, **11 accent color presets**, interactive HSV Color Wheel + HEX/RGB picker, per-note custom palette colors (rendered on note cards and inside `NoteEditorScreen`), clean Home layout (**Pinned** and **All Notes**), **Storage Dashboard**, inline cache cleanup, **Diagnostics**, and `SupportDeveloperCard` (offline UPI QR dialog + GitHub Sponsors).
+- **Rich-Text & Markdown Editor, Viewer & Calendar Scheduling:**
+  - Plaintext + Markdown rich-text editor supporting `H1`/`H2`/`H3`, **Bold**, *Italic*, Underline (`__text__`), ~~Strikethrough~~, Highlights (`==text==`), Font Size, Text Color, Bulleted & Numbered lists, cursor-inserted Checklists (`- [ ] `), Blockquotes, Code blocks, Horizontal Dividers, clickable Hyperlinks (`LinkAnnotation.Url`), Undo/Redo, Revision History, non-cancellable auto/manual save (including untitled notes), Word/Character/Reading-time metrics, and clean `RichNoteViewer` preview mode.
+  - Productivity & date tools: **Calendar** view supporting direct **Create Note** on any selected date, in-editor **Date & Time** picker (`DatePickerDialog` + `TimePicker`) preserving custom timestamps across edits, **Timeline**, **Daily/Weekly** quick notes, and **Reminders**.
+  - Keyboard-aware editor formatting bar (`imePadding` + `navigationBarsPadding`) and crisp Android gesture navigation.
+- **Folders, Tags, Attachments & URL Open Graph Importer:**
+  - Nested folders with Recycle Bin trash & restore, **Tags/Labels** with long-press option sheets (Filter, Rename, Color, Delete), inline **Folder & Tags** creation directly inside every note (`createFolderAndSelect` / `createTagAndSelect`), and toggleable long-press **Pin/Unpin** and **Favorite/Unfavorite** multi-selection actions.
+  - **Import URL** & **Fetch OG Preview** powered by `OpenGraphParser` extracting `og:title`, `og:description`, `og:site_name`, and encrypted local `og:image` thumbnails.
+  - **In-Note Encrypted Media & Document Viewers** (`AttachmentViewerDialogs`): pinch-to-zoom Image viewer, Music/Audio playback controls, encrypted streaming Media3 Video player (`AttachmentCategory.VIDEO`), scrollable `PdfRenderer` PDF viewer, and plain/code document viewer.
+- **Voice Recording & Offline `whisper.cpp` Speech-to-Text:**
+  - Foreground `VoiceRecordingService` (`16 kHz` mono PCM WAV) with live waveform, pause/resume, interrupted-session crash recovery, external audio import, and Media3 `EncryptedAudioDataSource` playback (`0.5x–2.0x`, ±10s skip, lock-screen controls, timestamped bookmarks).
+  - Native C++/JNI `whisper.cpp` offline transcription across 13+ downloadable SHA-256-verified multilingual models with pause/resume/cancel download controls, live `0%–100%` native JNI progress callback (`WhisperProgressCallback`) + elapsed-time smoothing, synchronized auto-scroll transcript player, segment editing, exit confirmation guards, and one-tap **Insert into Note**.
+- **Handwriting Canvas & On-Device ML Kit OCR:**
+  - Multi-page Canvas (`Pen`, `Pencil`, `Highlighter`, `Eraser`, brush sizes, custom color picker), **Smart Palm Rejection** + **Stylus Only** mode with active banner, and unclipped full-bounds PNG stitching & multi-page PDF export.
+  - CameraX + storage capture OCR scanner with rotation and contrast enhancement using bundled on-device Google ML Kit Latin Text Recognition.
 
-### Fixed
-- **Untitled Notes, Empty Fields & Encrypted Backups (`0 B` fix):** Fixed `CryptoPrimitives.decryptAesGcm` (`>=` 28-byte minimum for 12-byte IV + 16-byte GCM tag) so empty encrypted strings (such as untitled notes and drawing notes with empty body text) decrypt reliably across the vault, added `ExternalPickerLockGuard` + `BackupViewModel` password persistence so App Lock Immediate mode and SAF file pickers never lock the vault mid-export or produce 0-byte `.notelybackup.zip` files, switched `.notelybackup` creation to `*/*` to avoid forced `.zip` renaming, and added non-cancellable `persistScope` saves in `NoteEditorViewModel`.
-- **New Drawing Note Visibility & Race Guard:** Synchronized `HandwritingViewModel.load` and `saveToVault` with immediate `noteId`/`drawingId` allocation and `Mutex` locking so drawings and parent `NoteType.DRAWING` notes always persist and display reliably in the Home note list.
-- **In-Note Move to Trash Race:** Prevented `NoteEditorScreen` dispose auto-save from overwriting `isTrashed = false` after tapping **Move to Trash**.
-- **Full-Bounds Multi-Page Drawing Export:** Expanded PNG & PDF rendering bounds to cover the live canvas size plus full stroke coordinates and stitched multi-page canvases cleanly in PNG exports.
-- **Checklist Cursor Placement & Navigation:** Bottom toolbar checklist insertion now inserts `- [ ] ` at the active cursor line; disabled predictive-back scrubbing (`enableOnBackInvokedCallback="false"`) for crisp gesture back navigation; fixed `OpenGraph` / R8 ProGuard keep rules (`WhisperProgressCallback`, SQLCipher, OkHttp).
+### Security & Privacy
+- **Zero-Knowledge Local Encryption:** `AES-256-GCM` field-level Room database encryption (`VaultCryptoManager`, supporting full ciphertext round-trips down to 0-byte plaintexts with 12-byte IV + 16-byte GCM tag), `ChunkedEncryptedFile` (`NVEC` 64 KB chunks) with in-memory media streaming (zero plaintext audio/video temp files), `Argon2id` key derivation (`BouncyCastle`), hardware-backed Android Keystore device KEK separation, and `android:allowBackup="false"`.
+- **App Lock, Recovery Keys & Portable Backups:**
+  - Configurable App Lock (`PIN` with remembered `4/6/8` digit length, Password, `BiometricPrompt`, Device Credential fallback, configurable timeout, lock-on-screen-off, `FLAG_SECURE`, and notification redaction) paired with `ExternalPickerLockGuard` so in-app Storage Access Framework document pickers never interrupt encrypted exports or attachments.
+  - 256-bit Crockford recovery secrets with 2-byte SHA-256 checksum & canonical padding validation (`RecoverySecretCodec`), automatic `.txt` save prompts (`RecoverySecretSaveDialog`) on first launch / App Lock enable / key regeneration, encrypted `.notelyrecovery` export, and cross-device portable `.notelybackup` archives with selective note restore.
 
----
-
-## [1.0.0] - 2026-12-03
-
-Initial implementation and bug-fix baseline of **Notevora (Project Notely)**.
-
-### Added
-- **Zero-Knowledge Local Encryption:** AES-256-GCM field-level Room database encryption (`VaultCryptoManager`), chunked `NVEC` file encryption (`ChunkedEncryptedFile`), Argon2id key derivation (`BouncyCastle`), Android Keystore device KEK separation, Crockford recovery secrets + `.notelyrecovery` export, and portable encrypted `.notelybackup` archives.
-- **19-Module Clean Architecture + Material 3 UI:** System, Light, Dark, and AMOLED Pure Black themes, Material You dynamic colors, 11 accent presets + HSV Color Wheel + HEX/RGB picker, per-note colors, adaptive tablet `NavigationRail`, Home Productivity Hub, Calendar, Timeline, and Reminders.
-- **Notes, Voice, Offline Speech, Drawing & OCR:** Rich-text + Markdown editor with undo/redo & revision history; foreground `VoiceRecordingService` with waveform & crash recovery; Media3 `EncryptedAudioDataSource` player with bookmarks; on-device `whisper.cpp` offline transcription & downloadable SHA-256-verified language models; multi-page Canvas drawing; CameraX + ML Kit on-device OCR; App Lock (`PIN` 4/6/8 digits, Password, Biometrics, `FLAG_SECURE`); `.txt` recovery key export; and folder recycle bin restore.
+### CI/CD & Build
+- Enabled R8 Full Mode minification and resource shrinking for release builds with explicit keep rules in [app/proguard-rules.pro](app/proguard-rules.pro) (`ComponentRegistrar { <init>(); getComponents(); }`, `WhisperProgressCallback`, Kotlinx Serialization, BouncyCastle, SQLCipher, OkHttp).
+- Configured GitHub Actions CI ([ci.yml](.github/workflows/ci.yml)) and signed Multi-ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) + `universal` Release & universal Debug workflows ([release.yml](.github/workflows/release.yml)) with `apksigner verify --print-certs`, R8 `mapping.txt`, and `SHA256SUMS.txt`.

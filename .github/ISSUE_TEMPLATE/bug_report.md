@@ -18,7 +18,7 @@ A clear and concise description of what the bug is.
 What you expected to happen.
 
 ## Device & App Environment
-- **Notevora Version / Build Type:** (e.g., `v1.0.1 release`, `arm64-v8a`)
+- **Notevora Version / Build Type:** (e.g., `v1.0.0 release`, `arm64-v8a`)
 - **Android Version:** (e.g., Android 14 / 15 / 16)
 - **Device Model:** (e.g., Pixel 8, Galaxy S24)
 - **Affected Feature:** (`Notes Editor` / `Voice & Whisper` / `Drawing` / `OCR` / `App Lock` / `Backups`)

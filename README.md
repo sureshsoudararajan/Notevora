@@ -62,7 +62,7 @@ flowchart TB
 ### Encrypted Notes, Rich Text & Organization
 - **Rich-Text & Markdown Editor + Viewer:** Supports `H1`/`H2`/`H3`, **Bold**, *Italic*, Underline (`__text__`), ~~Strikethrough~~, Highlights (`==text==`), Font Size, Text Color, Bullet & Numbered lists, cursor-inserted Checklists (`- [ ] `), Hyperlinks (`[label](url)`), Code blocks, Blockquotes, Horizontal Dividers, Undo/Redo, Revision History, Word/Char/Reading-time metrics, and clean Viewer rendering.
 - **URL Open Graph Importer:** Fetches webpage `og:title`, `og:description`, `og:site_name`, and `og:image` thumbnails from Home SpeedDial or Note Editor and stores thumbnails encrypted inside the vault.
-- **Organization & Productivity Hub:** Nested folders with Recycle Bin restore, Tags/Labels with long-press rename/color/delete options, long-press Pin/Unpin & Favorite/Unfavorite toggles, per-note palette colors applied both on cards and inside the editor, Calendar, Timeline, Daily/Weekly notes, Reminders, and instant in-memory search.
+- **Organization & Productivity Hub:** Nested folders with Recycle Bin restore, inline **Folder & Tags** creation inside every note, Tags/Labels with long-press rename/color/delete options, long-press Pin/Unpin & Favorite/Unfavorite toggles, per-note palette colors applied both on cards and inside the editor, **Calendar** with direct **Create Note** per chosen date, per-note **Date & Time** picker preserving custom timestamps, Timeline, Daily/Weekly notes, Reminders, and instant in-memory search.
 
 ### Voice Recording & Offline `whisper.cpp` Transcription
 - **Foreground Voice Recorder:** 16 kHz mono PCM WAV capture with live waveform, pause/resume, interrupted-session crash recovery, external audio import, and Media3 encrypted playback (`0.5x–2.0x`, skip ±10s, lock-screen controls, timestamped bookmarks).
@@ -83,23 +83,23 @@ flowchart TB
 
 Signed multi-architecture APKs, universal debug APK, R8 `mapping.txt`, and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/sureshsoudararajan/Notevora/releases) whenever a release tag (`v*`) is pushed.
 
-### Release Asset Matrix (`v1.0.2`)
+### Release Asset Matrix (`v1.0.0`)
 
 | Asset File | Target Devices / Purpose | Variant |
 | :--- | :--- | :--- |
-| `notevora-v1.0.2-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
-| `notevora-v1.0.2-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
-| `notevora-v1.0.2-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
-| `notevora-v1.0.2-universal.apk` | Fat APK containing all 3 native ABIs | Signed Release (R8) |
-| `notevora-v1.0.2-debug.apk` | Single universal debug APK containing all 3 native ABIs | Debug |
-| `notevora-v1.0.2-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
+| `notevora-v1.0.0-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
+| `notevora-v1.0.0-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
+| `notevora-v1.0.0-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
+| `notevora-v1.0.0-universal.apk` | Fat APK containing all 3 native ABIs | Signed Release (R8) |
+| `notevora-v1.0.0-debug.apk` | Single universal debug APK containing all 3 native ABIs | Debug |
+| `notevora-v1.0.0-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
 | `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
 
 Verify downloaded assets before installing:
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-adb install -r notevora-v1.0.2-arm64-v8a.apk
+adb install -r notevora-v1.0.0-arm64-v8a.apk
 ```
 
 ---

@@ -28,7 +28,7 @@
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.0.x` | Yes | Current release (`v1.0.1`) on `main` |
+| `1.0.x` | Yes | Initial public release (`v1.0.0`) on `main` |
 
 ---
 
